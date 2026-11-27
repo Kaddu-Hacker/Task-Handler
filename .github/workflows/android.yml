@@ -16,12 +16,12 @@ jobs:
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-java@v4
+      - uses: actions/checkout@v5
+      - uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: '21'
-      - run: sdkmanager 'platforms;android-35' 'build-tools;35.0.0' >/dev/null
+      - run: bash scripts/ci-sdk.sh
       - run: bash scripts/build.sh preview "$GITHUB_RUN_NUMBER"
       - uses: actions/upload-artifact@v4
         with:
@@ -33,13 +33,13 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-java@v4
+      - uses: actions/checkout@v5
+      - uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: '21'
       - name: Ensure Android SDK packages
-        run: sdkmanager 'platforms;android-35' 'build-tools;35.0.0' >/dev/null
+        run: bash scripts/ci-sdk.sh
       - name: Select build and load signing identity
         id: signing
         env:
