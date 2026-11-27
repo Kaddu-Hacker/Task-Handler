@@ -13,7 +13,7 @@ import android.view.accessibility.AccessibilityNodeInfo;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
 
-/** One package, one inspected activity and one Photos-owned cleanup action. */
+/** Reads only the requested Photos build and launcher, scoped to active user-enabled operations. */
 public final class CleanupService extends AccessibilityService implements SharedPreferences.OnSharedPreferenceChangeListener {
     static final String PHOTOS = "app.revanced.android.photos";
     private static final String SCREEN = "com.google.android.apps.photos.devicemanagement.activity.FreeUpSpaceActivity";
@@ -28,6 +28,15 @@ public final class CleanupService extends AccessibilityService implements Shared
     private int window = -1;
     private Resources photosResources;
     private final Runnable scheduled = () -> launch(false);
+    private final Runnable archive = () -> {
+        if (watching || !awake() || !MediaQueue.running(this) || !state.getBoolean(MediaQueue.PENDING,false) ||
+                ShareSession.token()!=null || ArchiveActivity.inFront()) return;
+        AccessibilityNodeInfo root=getRootInActiveWindow();
+        if (root==null || home.isEmpty() || !home.contentEquals(String.valueOf(root.getPackageName()))) return;
+        try { startActivity(new Intent(this,ArchiveActivity.class).setAction(ArchiveActivity.AUTO)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)); }
+        catch (RuntimeException unavailable) { status("Open Device backup to resume the pending queue."); }
+    };
     private final Runnable inspect = this::inspectWindow;
     private final Runnable timeout = () -> {
         if (!clicked) status("Photos did not present a verified cleanup action. Check the Photos screen.");
@@ -41,7 +50,7 @@ public final class CleanupService extends AccessibilityService implements Shared
                     status("Cleanup paused until the phone is unlocked and at Home.");
                 }
                 endSession();
-                handler.removeCallbacks(scheduled);
+                handler.removeCallbacks(scheduled); handler.removeCallbacks(archive);
             } else { refreshHome(); schedule(); }
         }
     };
@@ -67,7 +76,7 @@ public final class CleanupService extends AccessibilityService implements Shared
         events.addAction(Intent.ACTION_SCREEN_OFF);
         if (Build.VERSION.SDK_INT >= 33) registerReceiver(screen, events, Context.RECEIVER_NOT_EXPORTED);
         else registerReceiver(screen, events);
-        if (optedIn(this)) schedule();
+        ArchiveJob.schedule(this); schedule();
     }
 
     private void refreshHome() {
@@ -80,16 +89,21 @@ public final class CleanupService extends AccessibilityService implements Shared
     }
 
     @Override public void onSharedPreferenceChanged(SharedPreferences p, String key) {
-        if (ENABLED.equals(key) && !optedIn(this)) {
-            handler.removeCallbacksAndMessages(null);
-            endSession();
-            disableSelf();
-        } else if (ENABLED.equals(key)) schedule();
+        if (ENABLED.equals(key) && !optedIn(this) && watching) endSession();
+        if (ENABLED.equals(key) || MediaQueue.RUN.equals(key) || MediaQueue.PENDING.equals(key) || MediaQueue.NOTE.equals(key)) schedule();
     }
+
+    static boolean available() { return connected != null; }
 
     private void schedule() {
         handler.removeCallbacks(scheduled);
-        if (!optedIn(this) || watching || !awake()) return;
+        handler.removeCallbacks(archive);
+        if (watching || !awake()) return;
+        if (MediaQueue.running(this) && state.getBoolean(MediaQueue.PENDING,false)) {
+            handler.postDelayed(archive,HOME_DELAY);
+            return;
+        }
+        if (!optedIn(this)) return;
         long remaining = state.getLong(NEXT, 0) - System.currentTimeMillis();
         handler.postDelayed(scheduled, Math.max(HOME_DELAY, Math.min(DAY, remaining)));
     }
@@ -98,26 +112,26 @@ public final class CleanupService extends AccessibilityService implements Shared
         return getSystemService(PowerManager.class).isInteractive() && !getSystemService(KeyguardManager.class).isKeyguardLocked();
     }
 
-    private boolean supported() {
+    static Resources verifiedResources(Context context) {
         try {
-            PackageManager pm = getPackageManager();
+            PackageManager pm = context.getPackageManager();
             byte[] cert = new byte[SIGNER.length() / 2];
             for (int i = 0; i < cert.length; i++) cert[i] = (byte) Integer.parseInt(SIGNER.substring(i*2, i*2+2), 16);
             if (pm.getPackageInfo(PHOTOS, 0).getLongVersionCode() != 52052032 ||
-                !pm.hasSigningCertificate(PHOTOS, cert, PackageManager.CERT_INPUT_SHA256)) return false;
-            photosResources = pm.getResourcesForApplication(PHOTOS);
-            return true;
-        } catch (PackageManager.NameNotFoundException | SecurityException e) { return false; }
+                !pm.hasSigningCertificate(PHOTOS, cert, PackageManager.CERT_INPUT_SHA256)) return null;
+            return pm.getResourcesForApplication(PHOTOS);
+        } catch (PackageManager.NameNotFoundException | SecurityException e) { return null; }
     }
 
     private void launch(boolean manual) {
-        if (!optedIn(this) || !awake() || watching) return;
+        if (!optedIn(this) || !awake() || watching || ShareSession.token()!=null) return;
         if (!manual && state.getLong(NEXT, 0) > System.currentTimeMillis()) { schedule(); return; }
         if (!manual) {
             AccessibilityNodeInfo root = getRootInActiveWindow();
             if (root == null || home.isEmpty() || !home.contentEquals(String.valueOf(root.getPackageName()))) return;
         }
-        if (!supported()) {
+        photosResources = verifiedResources(this);
+        if (photosResources==null) {
             status("Automatic cleanup requires the inspected ReVanced Photos build (7.84.0.948508402).");
             state.edit().putLong(NEXT, System.currentTimeMillis() + DAY).apply();
             schedule(); return;
@@ -136,7 +150,9 @@ public final class CleanupService extends AccessibilityService implements Shared
     }
 
     @Override public void onAccessibilityEvent(AccessibilityEvent event) {
-        if (state == null || !optedIn(this)) return;
+        if (state == null) return;
+        ShareSession.event(this,event);
+        if (!optedIn(this) && !MediaQueue.running(this)) return;
         String pkg = String.valueOf(event.getPackageName());
         if (!home.isEmpty() && home.equals(pkg)) {
             if (!watching && event.getEventType() == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) schedule();
@@ -216,8 +232,9 @@ public final class CleanupService extends AccessibilityService implements Shared
         if (state != null) schedule();
     }
 
-    @Override public void onInterrupt() { endSession(); }
+    @Override public void onInterrupt() { ShareSession.disconnected(); endSession(); }
     @Override public void onDestroy() {
+        ShareSession.disconnected();
         if (connected == this) connected = null;
         if (state != null) { state.unregisterOnSharedPreferenceChangeListener(this); unregisterReceiver(screen); }
         handler.removeCallbacksAndMessages(null); state = null; super.onDestroy();

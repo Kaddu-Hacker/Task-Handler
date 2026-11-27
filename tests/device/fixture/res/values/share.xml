@@ -1,0 +1,8 @@
+<resources>
+    <item type="id" name="account_spinner"/><item type="id" name="account_email"/>
+    <item type="id" name="media_num_items"/><item type="id" name="upload_button"/>
+    <plurals name="photos_uploadtoalbum_upload_media_num_files"><item quantity="one">%d file</item><item quantity="other">%d files</item></plurals>
+    <string name="photos_uploadtoalbum_upload">Upload</string>
+    <string name="photos_uploadtoalbum_upload_complete">Upload complete</string>
+    <string name="photos_uploadtoalbum_upload_error">Error, could not upload media</string>
+</resources>

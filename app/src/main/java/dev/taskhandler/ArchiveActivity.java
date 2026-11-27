@@ -1,0 +1,351 @@
+package dev.taskhandler;
+
+import android.app.*;
+import android.content.*;
+import android.content.res.Resources;
+import android.graphics.Typeface;
+import android.graphics.drawable.GradientDrawable;
+import android.net.*;
+import android.os.*;
+import android.provider.MediaStore;
+import android.provider.Settings;
+import android.text.InputType;
+import android.view.*;
+import android.widget.*;
+import java.util.*;
+
+/** The owner of the external upload and trash requests. Only one request is on screen at a time. */
+public final class ArchiveActivity extends Activity {
+    static final String AUTO = "dev.taskhandler.ARCHIVE_AUTO";
+    private static final int PERMS=10, SHARE=11, FOLDER=12, TRASH=13;
+    private static final int PINE=0xff173c35, INK=0xff152e2a, MINT=0xffc7f2db, PAPER=0xfff4f7f2;
+    private static ArchiveActivity front;
+    private final Handler ui = new Handler(Looper.getMainLooper());
+    private final Runnable next = this::pump;
+    private SharedPreferences prefs;
+    private String shareToken, trashToken;
+    private boolean busy, visible, scanning, wantsStart, serviceRequested, auto, hadFocus;
+    private TextView status, counts, accountText, cleanupText, accessText, foldersText;
+    private Button primary;
+    private CheckBox cleanup;
+    private long readRequest;
+
+    static boolean inFront() { return front != null && front.visible; }
+    static void changed() { if (inFront()) { front.refresh(); front.later(600); } }
+
+    @Override public void onCreate(Bundle state) {
+        super.onCreate(state);
+        prefs=MediaQueue.prefs(this);
+        auto=AUTO.equals(getIntent().getAction());
+        if (state!=null) {
+            shareToken=state.getString("share"); trashToken=state.getString("trash");
+            wantsStart=state.getBoolean("start"); serviceRequested=state.getBoolean("settings");
+            auto=state.getBoolean("auto");
+        }
+        ShareSession.reattach(shareToken,() -> finishActivity(SHARE));
+        draw();
+    }
+    @Override public void onSaveInstanceState(Bundle out) {
+        super.onSaveInstanceState(out);
+        out.putString("share",shareToken); out.putString("trash",trashToken);
+        out.putBoolean("start",wantsStart); out.putBoolean("settings",serviceRequested); out.putBoolean("auto",auto);
+    }
+    @Override public void onResume() { super.onResume(); front=this; visible=true; refresh(); later(500); }
+    @Override public void onPause() {
+        visible=false; if (front==this) front=null; ui.removeCallbacks(next); super.onPause();
+    }
+    @Override public void onWindowFocusChanged(boolean focus) {
+        super.onWindowFocusChanged(focus); hadFocus=focus;
+        if (focus && visible && prefs!=null) later(500);
+    }
+    @Override public void onBackPressed() {
+        if (MediaQueue.running(this) && prefs.getBoolean(MediaQueue.PENDING,false)) pause();
+        super.onBackPressed();
+    }
+    private boolean ready() { return visible && hadFocus && !isFinishing() && !isDestroyed() && ArchiveJob.unlocked(this); }
+    private void later(long delay) { ui.removeCallbacks(next); if (visible) ui.postDelayed(next,delay); }
+
+    private void draw() {
+        ScrollView scroll=new ScrollView(this); scroll.setBackgroundColor(PAPER);
+        if (Build.VERSION.SDK_INT>=35) scroll.setOnApplyWindowInsetsListener((v,i) -> {
+            android.graphics.Insets bars=i.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
+            v.setPadding(bars.left,bars.top,bars.right,bars.bottom); return i;
+        });
+        LinearLayout page=column(); page.setPadding(dp(22),dp(22),dp(22),dp(32)); scroll.addView(page);
+        LinearLayout nav=new LinearLayout(this); nav.setGravity(Gravity.CENTER_VERTICAL); page.addView(nav);
+        ImageView logo=new ImageView(this); logo.setImageResource(R.drawable.ic_task); nav.addView(logo,dp(34),dp(34));
+        TextView brand=label("  Task Handler",20,INK,true); nav.addView(brand,new LinearLayout.LayoutParams(0,-2,1));
+        nav.addView(button("Back",PAPER,INK,this::onBackPressed));
+        add(page,label("Device backup queue",32,INK,true),26);
+        LinearLayout hero=panel(PINE); add(page,hero,18);
+        add(hero,label("LOCAL MEDIA",12,MINT,true),0);
+        status=label("",23,-1,true); add(hero,status,12);
+        counts=label("",15,0xffd6e5dd,false); add(hero,counts,10);
+        primary=button("Start backup",MINT,PINE,() -> { if (MediaQueue.running(this)) pause(); else { wantsStart=true; serviceRequested=false; setup(); } });
+        add(hero,primary,18);
+        add(page,label("Queue settings",22,INK,true),28);
+        LinearLayout settings=panel(-1); add(page,settings,12);
+        accountText=row(settings,"Upload account",() -> account(false));
+        accessText=row(settings,"Media access",this::requestMedia);
+        foldersText=row(settings,"Included folders",this::folders);
+        cleanupText=row(settings,"Cleanup permission",() -> manageMedia(this,getPackageName()));
+        cleanup=new CheckBox(this); cleanup.setText("Move confirmed local files to Trash automatically");
+        cleanup.setChecked(prefs.getBoolean(MediaQueue.AFTER,true)); add(settings,cleanup,9);
+        cleanup.setOnCheckedChangeListener((b,v) -> { prefs.edit().putBoolean(MediaQueue.AFTER,v).apply(); refresh(); later(300); });
+        add(page,button("Scan again",MINT,PINE,() -> { if (MediaQueue.running(this)) scan(); else { wantsStart=true; setup(); } }),15);
+        add(page,button("Retry held items",PAPER,PINE,this::retry),5);
+        setContentView(scroll);
+    }
+    private void refresh() {
+        if (isDestroyed()) return;
+        boolean run=MediaQueue.running(this);
+        String account=MediaQueue.account(this);
+        primary.setText(run ? "Pause backup" : "Start backup");
+        status.setText(scanning ? "Scanning device…" : prefs.getString(MediaQueue.NOTE,"Ready to scan"));
+        accountText.setText(account.isEmpty() ? "Set the email shown in ReVanced Photos." : account);
+        accessText.setText(MediaQueue.full(this) ? "All shared photos and videos, including older files." :
+            MediaQueue.readable(this) ? "Limited access. Tap to include more photos and videos." : "Allow access to photos and videos on this device.");
+        int n=prefs.getStringSet(MediaQueue.TREES,Collections.emptySet()).size();
+        foldersText.setText(n+" additional folders. "+prefs.getString("folderStatus",""));
+        cleanupText.setText(Build.VERSION.SDK_INT<31 ? "Android media-management access requires Android 12 or later." :
+            canTrash() ? "Task Handler has media-management access." : "Allow Task Handler to move confirmed batches to the Android Trash without repeated approval.");
+        if (account.isEmpty()) { counts.setText("Old photos and videos are included. Files are sent in batches."); return; }
+        long stamp=++readRequest;
+        MediaQueue.IO.execute(() -> {
+            int[] c=MediaQueue.get(this).counts(account);
+            ui.post(() -> { if (!isDestroyed() && stamp==readRequest) counts.setText(
+                c[0]+" queued  ·  "+c[1]+" uploading\n"+c[2]+" confirmed, on device  ·  "+c[4]+" moved to Trash\n"+
+                c[3]+" uploads to review  ·  "+c[5]+" cleanup holds"); });
+        });
+    }
+    private void pause() {
+        wantsStart=false;
+        prefs.edit().putBoolean(MediaQueue.RUN,false).putString(MediaQueue.NOTE,"Backup paused.").apply();
+        ArchiveJob.schedule(this); refresh(); ui.removeCallbacks(next);
+    }
+    private void note(String text) { prefs.edit().putString(MediaQueue.NOTE,text).apply(); if (visible) status.setText(text); }
+    private void account(boolean start) {
+        if (MediaQueue.running(this)) { info("Upload account","Pause backup before changing the destination account."); return; }
+        wantsStart=false;
+        EditText value=new EditText(this); value.setSingleLine(true); value.setText(MediaQueue.account(this));
+        value.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS); value.setHint("Email in ReVanced Photos");
+        AlertDialog d=new AlertDialog.Builder(this).setTitle("Upload account").setMessage("Task Handler checks this email in the ReVanced copy before every batch.")
+            .setView(value).setNegativeButton("Cancel",null).setPositiveButton("Save",null).create();
+        d.setOnShowListener(v -> d.getButton(-1).setOnClickListener(w -> {
+            String email=value.getText().toString().trim().toLowerCase(Locale.ROOT);
+            if (!android.util.Patterns.EMAIL_ADDRESS.matcher(email).matches()) { value.setError("Enter the full email address."); return; }
+            if (!email.equals(MediaQueue.account(this))) prefs.edit().putString(MediaQueue.ACCOUNT,email).remove(MediaQueue.SCANNED)
+                .putBoolean(MediaQueue.PENDING,false).remove(MediaQueue.NOTE).apply();
+            wantsStart=start; d.dismiss(); refresh(); if (start) later(300);
+        })); d.show();
+    }
+    private void requestMedia() { requestPermissions(MediaQueue.permissions(),PERMS); }
+    private void setup() {
+        if (!wantsStart || !visible) return;
+        if (MediaQueue.account(this).isEmpty()) { account(true); return; }
+        if (CleanupService.verifiedResources(this)==null) { wantsStart=false; info("Photos build unavailable","Device backup requires the supplied signed build of app.revanced.android.photos, version 7.84.0.948508402."); return; }
+        if (!MediaQueue.readable(this) && prefs.getStringSet(MediaQueue.TREES,Collections.emptySet()).isEmpty()) { requestMedia(); return; }
+        if (!CleanupService.available()) {
+            if (serviceRequested) { wantsStart=false; note("Enable Task Handler photo automation in Accessibility, then start backup."); return; }
+            serviceRequested=true;
+            new AlertDialog.Builder(this).setTitle("Enable photo automation").setMessage("Task Handler checks the account and file count on the ReVanced Photos upload screen. It presses Upload and reads the completion or error message for each batch.")
+                .setPositiveButton("Open Accessibility",(d,w) -> { try { startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)); }
+                    catch (ActivityNotFoundException e) { wantsStart=false; note("Open Android Accessibility settings to enable photo automation."); } })
+                .setNegativeButton("Cancel",(d,w) -> wantsStart=false).setOnCancelListener(d -> wantsStart=false).show();
+            return;
+        }
+        wantsStart=false;
+        prefs.edit().putBoolean(MediaQueue.RUN,true).putBoolean(MediaQueue.PENDING,true).apply();
+        ArchiveJob.schedule(this); scan();
+    }
+    private void scan() {
+        if (scanning) return;
+        scanning=true; status.setText("Scanning device…");
+        ArchiveJob.scan(this,() -> { scanning=false; if (!isDestroyed()) { refresh(); later(350); } });
+    }
+    @Override public void onRequestPermissionsResult(int code,String[] permissions,int[] result) {
+        super.onRequestPermissionsResult(code,permissions,result);
+        if (code==PERMS) {
+            if (!MediaQueue.readable(this)) { wantsStart=false; note("Allow media access or include a local folder."); }
+            refresh(); later(400);
+        }
+    }
+    private void retry() {
+        if (MediaQueue.account(this).isEmpty()) { account(false); return; }
+        MediaQueue.IO.execute(() -> {
+            MediaQueue.get(this).retry(MediaQueue.account(this));
+            ui.post(() -> { if (!isDestroyed()) { prefs.edit().putBoolean(MediaQueue.PENDING,true).apply();
+                if (!MediaQueue.running(this)) { wantsStart=true; serviceRequested=false; }
+                refresh(); later(400); } });
+        });
+    }
+    private void folders() {
+        Set<String> grants=prefs.getStringSet(MediaQueue.TREES,Collections.emptySet());
+        String[] entries=grants.toArray(new String[0]);
+        String[] labels=new String[entries.length];
+        for (int n=0;n<entries.length;n++) labels[n]=android.provider.DocumentsContract.getTreeDocumentId(Uri.parse(entries[n]));
+        AlertDialog.Builder dialog=new AlertDialog.Builder(this).setTitle("Included folders")
+            .setPositiveButton("Add folder",(d,w) -> { try { startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE)
+                .putExtra(Intent.EXTRA_LOCAL_ONLY,true).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION),FOLDER); }
+                catch (ActivityNotFoundException e) { info("Folders","This device has no local folder picker."); } })
+            .setNegativeButton("Close",null);
+        if (entries.length==0) dialog.setMessage("Include local folders outside Android’s media index. Indexed photos and videos are included automatically.");
+        else dialog.setItems(labels,(d,index) -> new AlertDialog.Builder(this).setTitle("Remove this folder from scans?")
+            .setNegativeButton("Cancel",null).setPositiveButton("Remove",(dd,w) -> {
+                Uri u=Uri.parse(entries[index]); Set<String> updated=new HashSet<>(grants); updated.remove(entries[index]);
+                prefs.edit().putStringSet(MediaQueue.TREES,updated).apply();
+                try { getContentResolver().releasePersistableUriPermission(u,Intent.FLAG_GRANT_READ_URI_PERMISSION); } catch (SecurityException ignored) {}
+                if (MediaQueue.running(this)) scan(); refresh();
+            }).show());
+        dialog.show();
+    }
+    static void manageMedia(Activity activity,String pkg) {
+        if (Build.VERSION.SDK_INT>=31) {
+            try { activity.startActivity(new Intent(Settings.ACTION_REQUEST_MANAGE_MEDIA,Uri.parse("package:"+pkg))); return; }
+            catch (ActivityNotFoundException | SecurityException ignored) {
+                try { activity.startActivity(new Intent(Settings.ACTION_REQUEST_MANAGE_MEDIA)); return; }
+                catch (ActivityNotFoundException | SecurityException unavailable) { /* Explain below. */ }
+            }
+        }
+        new AlertDialog.Builder(activity).setTitle("Media-management access").setMessage("This Android version or device cannot open the media-management panel. Confirmed files stay on the device if Android cannot move them to Trash.")
+            .setPositiveButton("Close",null).show();
+    }
+    private boolean canTrash() {
+        return Build.VERSION.SDK_INT>=31 && MediaStore.canManageMedia(this);
+    }
+    private boolean online() {
+        ConnectivityManager cm=getSystemService(ConnectivityManager.class);
+        NetworkCapabilities caps=cm.getNetworkCapabilities(cm.getActiveNetwork());
+        return caps!=null && caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED);
+    }
+
+    private void pump() {
+        if (!ready() || busy || scanning || trashToken!=null || ShareSession.token()!=null) return;
+        if (wantsStart) { setup(); return; }
+        if (!MediaQueue.running(this)) return;
+        if (!CleanupService.available()) { note("Waiting for the Android photo automation service."); later(5000); return; }
+        String acct=MediaQueue.account(this);
+        boolean clean=prefs.getBoolean(MediaQueue.AFTER,true) && canTrash(), network=online();
+        int limit=prefs.getInt("batchSize",32);
+        busy=true;
+        MediaQueue.IO.execute(() -> {
+            try {
+                MediaQueue db=MediaQueue.get(this);
+                if (clean) {
+                    ArrayList<MediaQueue.Item> safe=new ArrayList<>();
+                    ArrayList<Uri> uris=new ArrayList<>();
+                    for (MediaQueue.Item item:db.nextCleanup(acct)) {
+                        if (!MediaQueue.unchanged(this,item)) { db.cleaned(acct,item,MediaQueue.HELD); continue; }
+                        Uri uri=item.uri;
+                        if (!"media".equals(uri.getAuthority())) {
+                            try { uri=MediaStore.getMediaUri(this,uri); } catch (RuntimeException unavailable) { uri=null; }
+                        }
+                        if (uri==null || !"media".equals(uri.getAuthority())) { db.cleaned(acct,item,MediaQueue.HELD); continue; }
+                        safe.add(item); uris.add(uri);
+                    }
+                    if (!safe.isEmpty()) {
+                        String token=UUID.randomUUID().toString(); db.claimTrash(acct,safe,token);
+                        ui.post(() -> launchTrash(token,uris)); return;
+                    }
+                }
+                MediaQueue.Batch batch=network ? db.reserve(acct,System.currentTimeMillis(),limit,getPackageName()) : null;
+                if (batch!=null) {
+                    for (MediaQueue.Item item:batch.items) if (!MediaQueue.unchanged(this,item)) {
+                        db.finish(batch.token,MediaQueue.QUEUED);
+                        db.getWritableDatabase().execSQL("UPDATE item SET state=3 WHERE rowid=? AND state=0",new Object[]{item.id});
+                        ui.post(() -> { busy=false; refresh(); later(300); }); return;
+                    }
+                    ui.post(() -> launchShare(batch,acct)); return;
+                }
+                long due=db.nextDue(acct);
+                int[] tally=db.counts(acct);
+                ui.post(() -> idle(network,due,tally));
+            } catch (RuntimeException e) {
+                ui.post(() -> { busy=false; pause(); note("Device backup paused. Check storage and media access."); });
+            }
+        });
+    }
+    private void idle(boolean network,long due,int[] tally) {
+        busy=false;
+        if (!ready() || !MediaQueue.running(this)) return;
+        if (due!=Long.MAX_VALUE) {
+            note(network ? "Waiting to retry a batch…" : "Waiting for an internet connection…");
+            later(network ? Math.max(1000,Math.min(30000,due-System.currentTimeMillis())) : 20000); return;
+        }
+        prefs.edit().putBoolean(MediaQueue.PENDING,false).apply();
+        note(tally[3]>0 || tally[5]>0 ? "Scan finished with items to review." : tally[2]>0 && prefs.getBoolean(MediaQueue.AFTER,true)
+            ? "Uploads complete. Cleanup awaits media-management access." : "Up to date. New files will be scanned automatically.");
+        refresh();
+        if (auto) finish();
+    }
+    private void launchShare(MediaQueue.Batch batch,String account) {
+        busy=false;
+        Resources resources=CleanupService.verifiedResources(this);
+        if (!ready() || !MediaQueue.running(this) || !account.equals(MediaQueue.account(this)) || resources==null) {
+            MediaQueue.IO.execute(() -> MediaQueue.get(this).finish(batch.token,MediaQueue.QUEUED));
+            if (resources==null) { pause(); note("The installed Photos build has changed. Uploads are paused."); }
+            return;
+        }
+        shareToken=batch.token;
+        try {
+            ShareSession.begin(this,batch,account,resources,() -> finishActivity(SHARE));
+            note("Sending "+batch.items.size()+" files to ReVanced Photos…");
+            startActivityForResult(batch.share(),SHARE);
+        } catch (RuntimeException failure) {
+            if (ShareSession.token()!=null) ShareSession.launchFailed();
+            else MediaQueue.IO.execute(() -> MediaQueue.get(this).finish(batch.token,MediaQueue.REVIEW));
+            shareToken=null; pause(); note("Android could not open the verified Photos share screen. Originals are on the device.");
+        }
+    }
+    private void launchTrash(String token,ArrayList<Uri> uris) {
+        busy=false;
+        if (!ready() || !MediaQueue.running(this) || !prefs.getBoolean(MediaQueue.AFTER,true) || !canTrash()) {
+            MediaQueue.IO.execute(() -> MediaQueue.get(this).finishTrash(token,MediaQueue.REPORTED)); return;
+        }
+        trashToken=token;
+        try {
+            PendingIntent action=MediaStore.createTrashRequest(getContentResolver(),uris,true);
+            startIntentSenderForResult(action.getIntentSender(),TRASH,null,0,0,0);
+        } catch (Exception e) {
+            trashToken=null;
+            MediaQueue.IO.execute(() -> MediaQueue.get(this).finishTrash(token,MediaQueue.HELD));
+            note("Android held the cleanup request. The originals are on the device."); later(500);
+        }
+    }
+    @Override public void onActivityResult(int code,int result,Intent data) {
+        super.onActivityResult(code,result,data);
+        if (code==SHARE) { ShareSession.returned(shareToken); shareToken=null; }
+        if (code==TRASH && trashToken!=null) {
+            String token=trashToken; trashToken=null;
+            MediaQueue.IO.execute(() -> { MediaQueue.get(this).finishTrash(token,result==RESULT_OK ? MediaQueue.TRASHED : MediaQueue.HELD);
+                ui.post(ArchiveActivity::changed); });
+        }
+        if (code==FOLDER && result==RESULT_OK && data!=null && data.getData()!=null) {
+            try {
+                Uri uri=data.getData(); getContentResolver().takePersistableUriPermission(uri,Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                Set<String> grants=new HashSet<>(prefs.getStringSet(MediaQueue.TREES,Collections.emptySet()));
+                grants.add(uri.toString()); prefs.edit().putStringSet(MediaQueue.TREES,grants).apply();
+                if (MediaQueue.running(this)) scan();
+            } catch (SecurityException e) { note("This folder provider did not grant persistent read access."); }
+        }
+        if (visible) { refresh(); later(600); }
+    }
+    private void info(String title,String body) { new AlertDialog.Builder(this).setTitle(title).setMessage(body).setPositiveButton("Close",null).show(); }
+    private int dp(int x) { return Math.round(x*getResources().getDisplayMetrics().density); }
+    private LinearLayout column() { LinearLayout v=new LinearLayout(this); v.setOrientation(LinearLayout.VERTICAL); return v; }
+    private LinearLayout panel(int color) { LinearLayout v=column(); v.setPadding(dp(18),dp(18),dp(18),dp(18)); v.setBackground(shape(color,20)); return v; }
+    private GradientDrawable shape(int color,int radius) { GradientDrawable d=new GradientDrawable(); d.setColor(color); d.setCornerRadius(dp(radius)); return d; }
+    private TextView label(String text,int size,int color,boolean bold) {
+        TextView v=new TextView(this); v.setText(text); v.setTextSize(size); v.setTextColor(color);
+        if (bold) v.setTypeface(Typeface.create("sans-serif-medium",Typeface.NORMAL)); return v;
+    }
+    private Button button(String text,int bg,int fg,Runnable action) {
+        Button b=new Button(this); b.setText(text); b.setAllCaps(false); b.setTextColor(fg); b.setStateListAnimator(null); b.setMinHeight(dp(46));
+        b.setBackground(shape(bg,22)); b.setOnClickListener(v -> action.run()); return b;
+    }
+    private TextView row(LinearLayout parent,String name,Runnable click) {
+        LinearLayout r=column(); add(parent,r,0); r.setPadding(0,dp(8),0,dp(13)); r.setFocusable(true); r.setOnClickListener(v -> click.run());
+        add(r,label(name,17,INK,true),0); TextView detail=label("",14,0xff506560,false); add(r,detail,5); return detail;
+    }
+    private void add(LinearLayout p,View v,int top) { LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,-2); lp.topMargin=dp(top); p.addView(v,lp); }
+}

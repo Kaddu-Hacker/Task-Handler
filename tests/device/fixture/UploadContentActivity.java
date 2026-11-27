@@ -1,0 +1,69 @@
+package com.google.android.apps.photos.upload.intent;
+
+import android.app.Activity;
+import android.content.*;
+import android.net.Uri;
+import android.os.Bundle;
+import android.provider.MediaStore;
+import android.util.Log;
+import android.view.*;
+import android.widget.*;
+import app.revanced.android.photos.R;
+import java.io.*;
+import java.util.*;
+
+public final class UploadContentActivity extends Activity {
+    private static final String EMAIL="backup@example.invalid";
+    @Override public void onCreate(Bundle saved) {
+        super.onCreate(saved);
+        if ("dev.taskhandler.SEED".equals(getIntent().getAction())) { seed(); finish(); return; }
+        boolean multi=Intent.ACTION_SEND_MULTIPLE.equals(getIntent().getAction());
+        ArrayList<Uri> uris=multi ? getIntent().getParcelableArrayListExtra(Intent.EXTRA_STREAM) :
+            new ArrayList<>(Collections.singletonList(getIntent().getParcelableExtra(Intent.EXTRA_STREAM)));
+        LinearLayout layout=new LinearLayout(this); layout.setOrientation(1); layout.setPadding(40,120,40,40);
+        TextView count=new TextView(this); count.setId(R.id.media_num_items);
+        count.setText(getResources().getQuantityString(R.plurals.photos_uploadtoalbum_upload_media_num_files,uris.size(),uris.size())); layout.addView(count);
+        Spinner spinner=new Spinner(this); spinner.setId(R.id.account_spinner);
+        spinner.setAdapter(new ArrayAdapter<String>(this,android.R.layout.simple_spinner_item,new String[]{EMAIL}){
+            @Override public View getView(int p,View old,ViewGroup group) {
+                LinearLayout row=new LinearLayout(UploadContentActivity.this); TextView email=new TextView(UploadContentActivity.this);
+                email.setId(R.id.account_email); email.setText(EMAIL); row.addView(email); return row;
+            }
+        }); layout.addView(spinner);
+        Button button=new Button(this); button.setId(R.id.upload_button); button.setText(R.string.photos_uploadtoalbum_upload); layout.addView(button);
+        button.setOnClickListener(v -> {
+            button.setEnabled(false);
+            new Thread(() -> {
+                boolean success=true;
+                try {
+                    for (Uri uri:uris) {
+                        try (android.database.Cursor row=getContentResolver().query(uri,new String[]{"_display_name"},null,null,null);
+                             InputStream in=getContentResolver().openInputStream(uri)) {
+                            if (row==null || !row.moveToFirst() || in.read()<0) throw new IOException("missing original");
+                        }
+                    }
+                    if (!getPreferences(0).getBoolean("failed",false)) {
+                        if (!multi) throw new AssertionError("First share must be bulk");
+                        getPreferences(0).edit().putBoolean("failed",true).commit(); success=false;
+                    }
+                } catch(Exception e) { Log.e("SimulatedPhotos","read failed",e); success=false; }
+                int msg=success ? R.string.photos_uploadtoalbum_upload_complete : R.string.photos_uploadtoalbum_upload_error;
+                runOnUiThread(() -> { Toast.makeText(this,msg,Toast.LENGTH_SHORT).show(); finish(); });
+            }).start();
+        });
+        setContentView(layout);
+    }
+    private void seed() {
+        for (int i=0;i<8;i++) {
+            ContentValues values=new ContentValues();
+            values.put("_display_name","task-handler-old-"+i+".png"); values.put("mime_type","image/png");
+            values.put("datetaken",1325376000000L+i); values.put("relative_path","Pictures/TaskHandlerTest/"); values.put("is_pending",1);
+            Uri uri=getContentResolver().insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI,values);
+            try (OutputStream out=getContentResolver().openOutputStream(uri)) {
+                android.graphics.Bitmap b=android.graphics.Bitmap.createBitmap(2,2,android.graphics.Bitmap.Config.ARGB_8888);
+                b.eraseColor(0xff987602+i); b.compress(android.graphics.Bitmap.CompressFormat.PNG,100,out); b.recycle();
+            } catch(IOException e) { throw new RuntimeException(e); }
+            values.clear(); values.put("is_pending",0); getContentResolver().update(uri,values,null,null);
+        }
+    }
+}
