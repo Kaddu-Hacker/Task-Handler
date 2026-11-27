@@ -25,7 +25,7 @@ public final class QueueDeviceTest extends Instrumentation {
             check(b.items.size()==8 && Intent.ACTION_SEND_MULTIPLE.equals(b.share().getAction()),"must share a bulk set");
             check(b.share().getClipData().getItemCount()==8,"missing grants");
             check(db.reserve(EMAIL,now,32,c.getPackageName())==null,"overlapping uploads");
-            for (int i=0;i<7;i++) db.opened(b.token,b.items.get(i).id);
+            for (int i=0;i<7;i++) db.opened(b.token,b.items.get(i).id,true);
             check(!db.confirm(b) && db.counts(EMAIL)[3]==8,"partial reads marked confirmed");
             db.retry(EMAIL); check(db.counts("other@example.invalid")[0]==0,"cross-account records");
             b=db.reserve(EMAIL,now,32,c.getPackageName()); db.error(b,now);

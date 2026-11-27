@@ -154,8 +154,17 @@ public final class ArchiveActivity extends Activity {
                 .setNegativeButton("Cancel",(d,w) -> wantsStart=false).setOnCancelListener(d -> wantsStart=false).show();
             return;
         }
+        if (Build.VERSION.SDK_INT>=31 && prefs.getBoolean(MediaQueue.AFTER,true) && !canTrash() &&
+                !prefs.getBoolean("explainedArchiveTrash",false)) {
+            prefs.edit().putBoolean("explainedArchiveTrash",true).apply();
+            new AlertDialog.Builder(this).setTitle("Allow automatic cleanup")
+                .setMessage("Android can let Task Handler move a confirmed batch to Trash without asking about each file. You can grant this access once, or back up now and keep the local files.")
+                .setPositiveButton("Open media management",(d,w) -> manageMedia(this,getPackageName()))
+                .setNegativeButton("Back up now",(d,w) -> later(350)).setOnCancelListener(d -> wantsStart=false).show();
+            return;
+        }
         wantsStart=false;
-        prefs.edit().putBoolean(MediaQueue.RUN,true).putBoolean(MediaQueue.PENDING,true).apply();
+        prefs.edit().putBoolean(MediaQueue.RUN,true).putBoolean(MediaQueue.PENDING,true).putInt("uncertainBatches",0).apply();
         ArchiveJob.schedule(this); scan();
     }
     private void scan() {
@@ -226,7 +235,7 @@ public final class ArchiveActivity extends Activity {
         if (!CleanupService.available()) { note("Waiting for the Android photo automation service."); later(5000); return; }
         String acct=MediaQueue.account(this);
         boolean clean=prefs.getBoolean(MediaQueue.AFTER,true) && canTrash(), network=online();
-        int limit=prefs.getInt("batchSize",32);
+        int limit=Math.min(prefs.getInt("batchSize",32),prefs.getInt("batchCeiling",256));
         busy=true;
         MediaQueue.IO.execute(() -> {
             try {

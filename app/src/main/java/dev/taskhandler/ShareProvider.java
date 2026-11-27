@@ -4,6 +4,10 @@ import android.content.ContentProvider;
 import android.content.ContentValues;
 import android.content.pm.PackageManager;
 import android.database.Cursor;
+import android.content.res.AssetFileDescriptor;
+import android.os.Build;
+import android.os.Bundle;
+import android.provider.MediaStore;
 import android.net.Uri;
 import android.os.Binder;
 import android.os.ParcelFileDescriptor;
@@ -41,14 +45,35 @@ public final class ShareProvider extends ContentProvider {
         if (!"r".equals(mode) || !photosCaller()) throw new SecurityException("Photos read access only");
         long identity=Binder.clearCallingIdentity();
         try {
-            Uri source=source(uri);
-            if (source==null) throw new FileNotFoundException("Share expired");
-            ParcelFileDescriptor fd=getContext().getContentResolver().openFileDescriptor(source,"r");
-            if (fd==null) throw new FileNotFoundException("Source unavailable");
             List<String> path=uri.getPathSegments();
-            MediaQueue.get(getContext()).opened(path.get(0),Long.parseLong(path.get(1)));
+            if (path.size()!=2 || !path.get(1).matches("[0-9]{1,18}")) throw new FileNotFoundException("Invalid grant");
+            long id=Long.parseLong(path.get(1));
+            MediaQueue db=MediaQueue.get(getContext());
+            MediaQueue.Item item=db.activeItem(path.get(0),id);
+            if (item==null || !MediaQueue.unchanged(getContext(),item)) throw new FileNotFoundException("Original changed or share expired");
+            boolean original=true;
+            ParcelFileDescriptor fd;
+            try { fd=openOriginal(item.uri); }
+            catch (SecurityException | UnsupportedOperationException restricted) {
+                original=false;
+                fd=getContext().getContentResolver().openFileDescriptor(item.uri,"r");
+            }
+            if (fd==null) throw new FileNotFoundException("Source unavailable");
+            db.opened(path.get(0),id,original);
             return fd;
         } finally { Binder.restoreCallingIdentity(identity); }
+    }
+    private ParcelFileDescriptor openOriginal(Uri source) throws FileNotFoundException {
+        if (!"media".equals(source.getAuthority()) || Build.VERSION.SDK_INT<29)
+            return getContext().getContentResolver().openFileDescriptor(source,"r");
+        Uri exact=MediaStore.setRequireOriginal(source);
+        if (Build.VERSION.SDK_INT<31) return getContext().getContentResolver().openFileDescriptor(exact,"r");
+        Bundle options=new Bundle();
+        options.putBoolean(MediaStore.EXTRA_ACCEPT_ORIGINAL_MEDIA_FORMAT,true);
+        try (AssetFileDescriptor asset=getContext().getContentResolver().openTypedAssetFileDescriptor(exact,"*/*",options)) {
+            if (asset==null || asset.getStartOffset()!=0) throw new FileNotFoundException("Whole original unavailable");
+            return ParcelFileDescriptor.dup(asset.getFileDescriptor());
+        } catch (java.io.IOException unavailable) { throw new FileNotFoundException("Whole original unavailable"); }
     }
     @Override public Uri insert(Uri uri,ContentValues values) { throw new UnsupportedOperationException(); }
     @Override public int update(Uri uri,ContentValues values,String selection,String[] args) { throw new UnsupportedOperationException(); }

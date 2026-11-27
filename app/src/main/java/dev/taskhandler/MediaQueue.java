@@ -65,8 +65,9 @@ final class MediaQueue extends SQLiteOpenHelper {
 
     static String[] permissions() {
         if (Build.VERSION.SDK_INT >= 34) return new String[]{Manifest.permission.READ_MEDIA_IMAGES,
-            Manifest.permission.READ_MEDIA_VIDEO, Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED};
-        if (Build.VERSION.SDK_INT >= 33) return new String[]{Manifest.permission.READ_MEDIA_IMAGES, Manifest.permission.READ_MEDIA_VIDEO};
+            Manifest.permission.READ_MEDIA_VIDEO, Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED, Manifest.permission.ACCESS_MEDIA_LOCATION};
+        if (Build.VERSION.SDK_INT >= 33) return new String[]{Manifest.permission.READ_MEDIA_IMAGES, Manifest.permission.READ_MEDIA_VIDEO, Manifest.permission.ACCESS_MEDIA_LOCATION};
+        if (Build.VERSION.SDK_INT>=29) return new String[]{Manifest.permission.READ_EXTERNAL_STORAGE,Manifest.permission.ACCESS_MEDIA_LOCATION};
         return new String[]{Manifest.permission.READ_EXTERNAL_STORAGE};
     }
 
@@ -275,16 +276,22 @@ final class MediaQueue extends SQLiteOpenHelper {
         try (Cursor row=getReadableDatabase().rawQuery("SELECT uri FROM item WHERE state=1 AND batch=? AND rowid=?",
                 new String[]{token,Long.toString(id)})) { return row.moveToFirst() ? Uri.parse(row.getString(0)) : null; }
     }
-    void opened(String token,long id) {
-        getWritableDatabase().execSQL("UPDATE item SET opened=1 WHERE state=1 AND batch=? AND rowid=?",new Object[]{token,id});
+    Item activeItem(String token,long id) {
+        try (Cursor row=getReadableDatabase().rawQuery("SELECT uri,kind,fingerprint,attempts,rowid FROM item WHERE state=1 AND batch=? AND rowid=?",
+                new String[]{token,Long.toString(id)})) { return row.moveToFirst() ? new Item(row) : null; }
+    }
+    void opened(String token,long id,boolean original) {
+        getWritableDatabase().execSQL("UPDATE item SET opened=MAX(opened,?) WHERE state=1 AND batch=? AND rowid=?",new Object[]{original ? 1 : 2,token,id});
     }
     boolean confirm(Batch batch) {
         SQLiteDatabase db=getWritableDatabase();
         db.beginTransaction();
-        try (Cursor row=db.rawQuery("SELECT COUNT(*),COALESCE(SUM(opened),0) FROM item WHERE state=1 AND batch=?",new String[]{batch.token})) {
+        try (Cursor row=db.rawQuery("SELECT COUNT(*),COUNT(CASE WHEN opened>0 THEN 1 END) FROM item WHERE state=1 AND batch=?",new String[]{batch.token})) {
             row.moveToFirst();
             boolean all = row.getInt(0)==batch.items.size() && row.getInt(1)==batch.items.size();
-            finish(batch.token,all ? REPORTED : REVIEW);
+            if (all) db.execSQL("UPDATE item SET state=CASE opened WHEN 1 THEN 2 ELSE 3 END,batch=NULL WHERE state=1 AND batch=?",
+                new Object[]{batch.token});
+            else finish(batch.token,REVIEW);
             db.setTransactionSuccessful();
             return all;
         } finally { db.endTransaction(); }

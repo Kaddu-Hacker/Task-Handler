@@ -41,12 +41,15 @@ f.write_text(f.read_text().replace('<application ', '<application android:debugg
 PY
 bash "$work/companion/scripts/build.sh" preview 1
 if [[ ${1:-} == --compile-only ]]; then exit 0; fi
-[[ "$(adb shell getprop ro.kernel.qemu | tr -d '\r')" == 1 ]]
+emulator_flag=$(adb shell getprop ro.boot.qemu | tr -d '\r')
+legacy_flag=$(adb shell getprop ro.kernel.qemu | tr -d '\r')
+[[ "$emulator_flag" == 1 || "$legacy_flag" == 1 ]]
 adb install "$work/signed.apk"
 adb install "$work/companion/build/preview/task-handler.apk"
 app=dev.taskhandler.preview
 adb shell pm grant "$app" android.permission.READ_MEDIA_IMAGES
 adb shell pm grant "$app" android.permission.READ_MEDIA_VIDEO
+adb shell pm grant "$app" android.permission.ACCESS_MEDIA_LOCATION
 adb shell appops set "$app" MANAGE_MEDIA allow
 adb shell settings put secure enabled_accessibility_services "$app/dev.taskhandler.CleanupService"
 adb shell settings put secure accessibility_enabled 1
