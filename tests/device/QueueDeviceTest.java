@@ -20,6 +20,18 @@ public final class QueueDeviceTest extends Activity {
         } catch(java.io.IOException e) { throw new IllegalStateException(e); }
         new java.io.File(getFilesDir(),"device-result.tmp").renameTo(new java.io.File(getFilesDir(),"device-result.txt"));
     }
+    private void snapshot() {
+        CleanupService service=CleanupService.activeService();
+        if (service==null) return;
+        android.view.accessibility.AccessibilityNodeInfo root=service.getRootInActiveWindow();
+        if (root==null) return;
+        java.util.ArrayDeque<android.view.accessibility.AccessibilityNodeInfo> todo=new java.util.ArrayDeque<>(); todo.add(root);
+        while (!todo.isEmpty()) {
+            android.view.accessibility.AccessibilityNodeInfo n=todo.removeFirst();
+            android.util.Log.i("BulkDeviceTest","fixture node "+n.getPackageName()+" "+n.getWindowId()+" "+n.getViewIdResourceName()+" "+n.getClassName()+" "+n.getText()+" "+n.getContentDescription());
+            for (int i=0;i<n.getChildCount();i++) { android.view.accessibility.AccessibilityNodeInfo child=n.getChild(i); if(child!=null) todo.add(child); }
+        }
+    }
     private void verify() {
         try {
             Context c=getApplicationContext();
@@ -50,8 +62,10 @@ public final class QueueDeviceTest extends Activity {
             check(CleanupService.available(),"accessibility service unavailable");
             c.startActivity(new Intent(c,ArchiveActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
             int[] state=db.counts(EMAIL);
+            long inspectAt=SystemClock.elapsedRealtime()+5500;
             while (state[4]<10 && state[3]+state[5]==0 && SystemClock.elapsedRealtime()<end) {
                 SystemClock.sleep(400); state=db.counts(EMAIL);
+                if (SystemClock.elapsedRealtime()>inspectAt) { snapshot(); inspectAt=Long.MAX_VALUE; }
             }
             String note=MediaQueue.prefs(c).getString(MediaQueue.NOTE,"");
             check(state[4]==10,"queue outcome "+Arrays.toString(state)+" — "+note);

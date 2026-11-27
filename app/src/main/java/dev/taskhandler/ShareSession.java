@@ -22,6 +22,9 @@ final class ShareSession {
     private int accepted;
     private final ShareEvidence evidence = new ShareEvidence();
     private int window = -1;
+    private String waiting = "Waiting for the verified upload activity.";
+    private long expires;
+    private final android.graphics.Rect spinnerBounds=new android.graphics.Rect();
     private boolean returned, closing, wrongCount, loadFailed;
     private Runnable abandonScreen;
     private final Runnable timeout = this::timeout;
@@ -47,7 +50,8 @@ final class ShareSession {
             throw new IllegalStateException("Photos upload resources unavailable");
         current = session;
         session.abandonScreen = cancelScreen;
-        main.postDelayed(session.timeout,25000);
+        session.expires=SystemClock.uptimeMillis()+25000;
+        main.postDelayed(session.timeout,350);
         return session;
     }
     static String token() { return current == null ? null : current.batch.token; }
@@ -59,7 +63,11 @@ final class ShareSession {
 
     private void timeout() {
         if (current != this || returned || evidence.pressed()) return;
-        if (!ArchiveJob.unlocked(app)) { main.postDelayed(timeout,10000); return; }
+        if (!ArchiveJob.unlocked(app)) { expires=SystemClock.uptimeMillis()+25000; main.postDelayed(timeout,1000); return; }
+        CleanupService service=CleanupService.activeService();
+        if (window>=0 && service!=null) inspect(service);
+        if (evidence.pressed()) return;
+        if (SystemClock.uptimeMillis()<expires) { main.postDelayed(timeout,400); return; }
         if (wrongCount) {
             if (accepted>0) MediaQueue.prefs(app).edit().putInt("batchCeiling",accepted).apply();
             if (abandonScreen != null) abandonScreen.run();
@@ -67,7 +75,7 @@ final class ShareSession {
             return;
         }
         MediaQueue.prefs(app).edit().putBoolean(MediaQueue.RUN,false)
-            .putString(MediaQueue.NOTE,"Paused. Check the saved email and the account shown in ReVanced Photos, then retry held items.").apply();
+            .putString(MediaQueue.NOTE,"Paused. "+waiting+" The originals are held for review.").apply();
         if (abandonScreen != null) abandonScreen.run();
         complete(ShareEvidence.UNKNOWN);
     }
@@ -88,6 +96,7 @@ final class ShareSession {
         if (e.getEventType() == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED && SCREEN.contentEquals(String.valueOf(e.getClassName()))) {
             if (s.evidence.pressed() && s.window != e.getWindowId()) s.evidence.invalidate();
             s.window = e.getWindowId();
+            s.waiting = "Waiting for the ReVanced upload controls.";
         }
         if (s.window >= 0 && e.getWindowId() == s.window && !s.evidence.pressed()) s.inspect(service);
     }
@@ -99,13 +108,38 @@ final class ShareSession {
         return n.isVisibleToUser() && n.getWindowId() == root.getWindowId() &&
             CleanupService.PHOTOS.contentEquals(String.valueOf(n.getPackageName())) ? n : null;
     }
+    private boolean selectedEmail(AccessibilityNodeInfo root,AccessibilityNodeInfo spinner) {
+        AccessibilityNodeInfo email=node(root,"account_email");
+        if (email!=null) {
+            android.graphics.Rect bounds=new android.graphics.Rect();
+            spinner.getBoundsInScreen(spinnerBounds); email.getBoundsInScreen(bounds);
+            return spinnerBounds.contains(bounds) && ShareEvidence.accountMatches(account,email.getText());
+        }
+        // Android may expose selected Spinner children as merged text or a content description.
+        java.util.ArrayDeque<AccessibilityNodeInfo> todo=new java.util.ArrayDeque<>(); todo.add(spinner);
+        for (int n=0;n<32 && !todo.isEmpty();n++) {
+            AccessibilityNodeInfo child=todo.removeFirst();
+            if (child.getWindowId()!=window || !CleanupService.PHOTOS.contentEquals(String.valueOf(child.getPackageName()))) continue;
+            for (CharSequence value:new CharSequence[]{child.getText(),child.getContentDescription()}) {
+                if (value==null) continue;
+                for (String piece:value.toString().split("[,;\\n\\r]+"))
+                    if (ShareEvidence.accountMatches(account,piece)) return true;
+            }
+            for (int i=0;i<child.getChildCount();i++) { AccessibilityNodeInfo c=child.getChild(i); if (c!=null) todo.add(c); }
+        }
+        return false;
+    }
     private void inspect(CleanupService service) {
         AccessibilityNodeInfo root = service.getRootInActiveWindow();
-        if (root == null || root.getWindowId() != window || !CleanupService.PHOTOS.contentEquals(String.valueOf(root.getPackageName()))) return;
+        if (root == null || root.getWindowId() != window || !CleanupService.PHOTOS.contentEquals(String.valueOf(root.getPackageName()))) {
+            waiting="The upload window could not be verified."; return;
+        }
         AccessibilityNodeInfo spinner = node(root,"account_spinner"), count = node(root,"media_num_items"), button = node(root,"upload_button");
-        if (spinner == null || count == null || button == null || count.getText() == null || button.getText() == null) return;
-        AccessibilityNodeInfo email = node(spinner,"account_email");
-        if (email == null || !ShareEvidence.accountMatches(account,email.getText())) return;
+        if (spinner==null) { waiting="The upload account selector was unavailable."; return; }
+        if (count==null || count.getText()==null) { waiting="Photos did not expose the selected file count."; return; }
+        if (button==null || button.getText()==null) { waiting="The Upload button was unavailable."; return; }
+        if (!selectedEmail(root,spinner)) { waiting="The selected account could not be matched to the saved email."; return; }
+        waiting="The verified Upload button did not become available.";
         wrongCount = !CleanupService.sameMessage(count.getText().toString(),quantity);
         if (wrongCount) {
             accepted=0;

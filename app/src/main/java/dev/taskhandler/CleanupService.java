@@ -93,6 +93,7 @@ public final class CleanupService extends AccessibilityService implements Shared
         if (ENABLED.equals(key) || MediaQueue.RUN.equals(key) || MediaQueue.PENDING.equals(key) || MediaQueue.NOTE.equals(key)) schedule();
     }
 
+    static CleanupService activeService() { return connected; }
     static boolean available() { return connected != null; }
 
     private void schedule() {
