@@ -36,12 +36,13 @@ public final class ArchiveJob extends JobService {
                     MediaQueue db = MediaQueue.get(app);
                     if (!MediaQueue.readable(app) && prefs.getStringSet(MediaQueue.TREES,java.util.Collections.emptySet()).isEmpty())
                         throw new SecurityException();
-                    int unavailable = db.scan(app,account);
+                    DeepScan.Coverage report = db.scan(app,account);
                     if (account.equals(MediaQueue.account(app)) && MediaQueue.running(app)) {
                         int[] counts = db.counts(account);
                         prefs.edit().putLong(MediaQueue.SCANNED,System.currentTimeMillis())
                             .putBoolean(MediaQueue.PENDING,counts[MediaQueue.QUEUED]+counts[MediaQueue.REPORTED]>0)
-                            .putString("folderStatus",unavailable == 0 ? "" : "An included folder is unavailable. Reconnect it in Included folders.")
+                            .putInt("scanVolumes",report.volumes).putInt("scanFolders",report.directories)
+                            .putInt("scanExtra",report.extra).putInt("unreadableFolders",report.unavailable).putLong("oldestMedia",report.oldest)
                             .putString(MediaQueue.NOTE,"Device scan finished.").apply();
                     }
                 } catch (Exception e) {

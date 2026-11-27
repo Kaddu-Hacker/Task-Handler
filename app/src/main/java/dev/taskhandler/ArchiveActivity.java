@@ -25,7 +25,7 @@ public final class ArchiveActivity extends Activity {
     private SharedPreferences prefs;
     private String shareToken, trashToken;
     private boolean busy, visible, scanning, wantsStart, serviceRequested, auto, hadFocus;
-    private TextView status, counts, accountText, cleanupText, accessText, foldersText;
+    private TextView status, counts, accountText, cleanupText, accessText, deepText, foldersText;
     private Button primary;
     private CheckBox cleanup;
     private long readRequest;
@@ -42,7 +42,6 @@ public final class ArchiveActivity extends Activity {
             wantsStart=state.getBoolean("start"); serviceRequested=state.getBoolean("settings");
             auto=state.getBoolean("auto");
         }
-        ShareSession.reattach(shareToken,() -> finishActivity(SHARE));
         draw();
     }
     @Override public void onSaveInstanceState(Bundle out) {
@@ -87,6 +86,7 @@ public final class ArchiveActivity extends Activity {
         LinearLayout settings=panel(-1); add(page,settings,12);
         accountText=row(settings,"Upload account",() -> account(false));
         accessText=row(settings,"Media access",this::requestMedia);
+        deepText=row(settings,"Deep scan folders",this::pickFolder);
         foldersText=row(settings,"Included folders",this::folders);
         cleanupText=row(settings,"Cleanup permission",() -> manageMedia(this,getPackageName()));
         cleanup=new CheckBox(this); cleanup.setText("Move confirmed local files to Trash automatically");
@@ -106,7 +106,15 @@ public final class ArchiveActivity extends Activity {
         accessText.setText(MediaQueue.full(this) ? "All shared photos and videos, including older files." :
             MediaQueue.readable(this) ? "Limited access. Tap to include more photos and videos." : "Allow access to photos and videos on this device.");
         int n=prefs.getStringSet(MediaQueue.TREES,Collections.emptySet()).size();
-        foldersText.setText(n+" additional folders. "+prefs.getString("folderStatus",""));
+        foldersText.setText(n==0 ? "No additional folders selected." : n+" folder grants. Tap to manage.");
+        long oldest=prefs.getLong("oldestMedia",0);
+        int failed=prefs.getInt("unreadableFolders",0);
+        deepText.setText(prefs.contains(MediaQueue.SCANNED) ?
+            prefs.getInt("scanVolumes",0)+" media volumes · "+prefs.getInt("scanFolders",0)+" granted folders and subfolders visited · "+
+            prefs.getInt("scanExtra",0)+" additional files"+
+            (oldest>0 ? "\nOldest file: "+android.text.format.DateFormat.getDateFormat(this).format(oldest) : "")+
+            (failed>0 ? "\n"+failed+" folders unavailable." : "")+"\nAdd a parent folder or SD-card folder." :
+            "Add a parent folder to search all its readable subfolders, including older albums.");
         cleanupText.setText(Build.VERSION.SDK_INT<31 ? "Android media-management access requires Android 12 or later." :
             canTrash() ? "Task Handler has media-management access." : "Allow Task Handler to move confirmed batches to the Android Trash without repeated approval.");
         if (account.isEmpty()) { counts.setText("Old photos and videos are included. Files are sent in batches."); return; }
@@ -144,7 +152,21 @@ public final class ArchiveActivity extends Activity {
         if (!wantsStart || !visible) return;
         if (MediaQueue.account(this).isEmpty()) { account(true); return; }
         if (CleanupService.verifiedResources(this)==null) { wantsStart=false; info("Photos build unavailable","Device backup requires the supplied signed build of app.revanced.android.photos, version 7.84.0.948508402."); return; }
+        if (!prefs.getBoolean("explainedDeepFolders",false) && prefs.getStringSet(MediaQueue.TREES,Collections.emptySet()).isEmpty()) {
+            prefs.edit().putBoolean("explainedDeepFolders",true).apply();
+            new AlertDialog.Builder(this).setTitle("Include older media outside the gallery")
+                .setMessage("Choose an archive folder on internal storage or your SD card. Task Handler will search every readable subfolder whenever it scans. You can add more folders later.")
+                .setPositiveButton("Choose a folder",(d,w) -> pickFolder()).setNegativeButton("Use media library",(d,w) -> later(350))
+                .setOnCancelListener(d -> wantsStart=false).show(); return;
+        }
         if (!MediaQueue.readable(this) && prefs.getStringSet(MediaQueue.TREES,Collections.emptySet()).isEmpty()) { requestMedia(); return; }
+        if (MediaQueue.readable(this) && !MediaQueue.full(this) && !prefs.getBoolean("explainedPartialLibrary",false)) {
+            prefs.edit().putBoolean("explainedPartialLibrary",true).apply();
+            new AlertDialog.Builder(this).setTitle("Only part of your media library is visible")
+                .setMessage("Android granted access to a selection of photos or videos. Choose full photo and video access to include your older library. Your selected folders are scanned separately.")
+                .setPositiveButton("Choose media access",(d,w) -> requestMedia()).setNegativeButton("Keep current access",(d,w) -> later(350))
+                .setOnCancelListener(d -> wantsStart=false).show(); return;
+        }
         if (!CleanupService.available()) {
             if (serviceRequested) { wantsStart=false; note("Enable Task Handler photo automation in Accessibility, then start backup."); return; }
             serviceRequested=true;
@@ -188,15 +210,18 @@ public final class ArchiveActivity extends Activity {
                 refresh(); later(400); } });
         });
     }
+    private void pickFolder() {
+        try { startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).putExtra(Intent.EXTRA_LOCAL_ONLY,true)
+            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION),FOLDER); }
+        catch (ActivityNotFoundException unavailable) { info("Folders","This device has no local folder picker."); }
+    }
     private void folders() {
         Set<String> grants=prefs.getStringSet(MediaQueue.TREES,Collections.emptySet());
         String[] entries=grants.toArray(new String[0]);
         String[] labels=new String[entries.length];
         for (int n=0;n<entries.length;n++) labels[n]=android.provider.DocumentsContract.getTreeDocumentId(Uri.parse(entries[n]));
         AlertDialog.Builder dialog=new AlertDialog.Builder(this).setTitle("Included folders")
-            .setPositiveButton("Add folder",(d,w) -> { try { startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE)
-                .putExtra(Intent.EXTRA_LOCAL_ONLY,true).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION),FOLDER); }
-                catch (ActivityNotFoundException e) { info("Folders","This device has no local folder picker."); } })
+            .setPositiveButton("Add folder",(d,w) -> pickFolder())
             .setNegativeButton("Close",null);
         if (entries.length==0) dialog.setMessage("Include local folders outside Android’s media index. Indexed photos and videos are included automatically.");
         else dialog.setItems(labels,(d,index) -> new AlertDialog.Builder(this).setTitle("Remove this folder from scans?")
@@ -245,10 +270,7 @@ public final class ArchiveActivity extends Activity {
                     ArrayList<Uri> uris=new ArrayList<>();
                     for (MediaQueue.Item item:db.nextCleanup(acct)) {
                         if (!MediaQueue.unchanged(this,item)) { db.cleaned(acct,item,MediaQueue.HELD); continue; }
-                        Uri uri=item.uri;
-                        if (!"media".equals(uri.getAuthority())) {
-                            try { uri=MediaStore.getMediaUri(this,uri); } catch (RuntimeException unavailable) { uri=null; }
-                        }
+                        Uri uri=MediaQueue.trashUri(this,item);
                         if (uri==null || !"media".equals(uri.getAuthority())) { db.cleaned(acct,item,MediaQueue.HELD); continue; }
                         safe.add(item); uris.add(uri);
                     }
@@ -282,7 +304,7 @@ public final class ArchiveActivity extends Activity {
             later(network ? Math.max(1000,Math.min(30000,due-System.currentTimeMillis())) : 20000); return;
         }
         prefs.edit().putBoolean(MediaQueue.PENDING,false).apply();
-        note(tally[3]>0 || tally[5]>0 ? "Scan finished with items to review." : tally[2]>0 && prefs.getBoolean(MediaQueue.AFTER,true)
+        note(tally[3]>0 || tally[5]>0 ? prefs.getString("lastUploadHold","Scan finished with items to review.") : tally[2]>0 && prefs.getBoolean(MediaQueue.AFTER,true)
             ? "Uploads complete. Cleanup awaits media-management access." : "Up to date. New files will be scanned automatically.");
         refresh();
         if (auto) finish();
@@ -297,7 +319,7 @@ public final class ArchiveActivity extends Activity {
         }
         shareToken=batch.token;
         try {
-            ShareSession.begin(this,batch,account,resources,() -> finishActivity(SHARE));
+            ShareSession.begin(this,batch,account,resources);
             note("Sending "+batch.items.size()+" files to ReVanced Photos…");
             startActivityForResult(batch.share(),SHARE);
         } catch (RuntimeException failure) {

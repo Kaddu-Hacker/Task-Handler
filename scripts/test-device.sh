@@ -13,7 +13,7 @@ mkdir -p "$work"/{gen,classes,dex} "$work/companion"
 "$bt/aapt2" link -I "$platform" --manifest "$fixture/AndroidManifest.xml" --version-code 52052032 --version-name 1 \
     --java "$work/gen" -o "$work/fixture.apk" "$work/res.zip"
 java -m jdk.compiler/com.sun.tools.javac.Main -source 8 -target 8 -Xlint:-options -classpath "$platform" -d "$work/classes" \
-    "$fixture/UploadContentActivity.java" "$work/gen/app/revanced/android/photos/R.java"
+    "$fixture/UploadContentActivity.java" "$fixture/ArchiveDocuments.java" "$work/gen/app/revanced/android/photos/R.java"
 (cd "$work/classes" && zip -qr "$work/classes.jar" .)
 "$bt/d8" --lib "$platform" --min-api 31 --output "$work/dex" "$work/classes.jar"
 (cd "$work/dex" && zip -q -0 "$work/fixture.apk" classes.dex)

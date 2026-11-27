@@ -12,7 +12,20 @@ import java.util.Arrays;
 public final class QueueDeviceTest extends Activity {
     private static final String EMAIL="backup@example.invalid";
     private void check(boolean ok,String reason) { if (!ok) throw new AssertionError(reason); }
-    @Override public void onCreate(Bundle args) { super.onCreate(args); new Thread(this::verify).start(); }
+    @Override public void onCreate(Bundle args) {
+        super.onCreate(args);
+        if (args==null) startActivityForResult(new Intent("dev.taskhandler.PICK_TEST_ARCHIVE").setClassName(
+            "app.revanced.android.photos","com.google.android.apps.photos.upload.intent.UploadContentActivity"),73);
+    }
+    @Override protected void onActivityResult(int code,int status,Intent data) {
+        super.onActivityResult(code,status,data);
+        if (code!=73) return;
+        try {
+            check(status==RESULT_OK && data!=null && data.getData()!=null,"test archive selection");
+            getContentResolver().takePersistableUriPermission(data.getData(),Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            new Thread(this::verify).start();
+        } catch (Throwable e) { result(android.util.Log.getStackTraceString(e)); }
+    }
     private void result(String text) {
         android.util.Log.i("BulkDeviceTest",text);
         try (java.io.FileOutputStream f=openFileOutput("device-result.tmp",MODE_PRIVATE)) {
@@ -52,7 +65,12 @@ public final class QueueDeviceTest extends Activity {
             b=db.reserve(EMAIL,now+6000,32,c.getPackageName());
             check(b.items.size()==4,"retry did not split the batch"); db.finish(b.token,MediaQueue.QUEUED);
             db.getWritableDatabase().execSQL("UPDATE item SET due=0,cap=256 WHERE account=?",new Object[]{EMAIL});
-            db.scan(c,EMAIL);
+            Uri tree=android.provider.DocumentsContract.buildTreeDocumentUri("fixture.local.archive","archive");
+            MediaQueue.prefs(c).edit().putStringSet(MediaQueue.TREES,java.util.Collections.singleton(tree.toString())).commit();
+            DeepScan.Coverage coverage=db.scan(c,EMAIL);
+            check(coverage.directories>=25 && coverage.extra==2 && coverage.oldest<=1262304000000L,"recursive scan missed old unindexed media");
+            check(db.counts(EMAIL)[0]==12,"expected ten indexed and two deep files");
+            db.scan(c,EMAIL); check(db.counts(EMAIL)[0]==12,"repeat deep scan duplicated a source");
             MediaQueue.prefs(c).edit().putBoolean(MediaQueue.RUN,true).putBoolean(MediaQueue.AFTER,true)
                 .putBoolean(MediaQueue.PENDING,true).putString(MediaQueue.ACCOUNT,EMAIL).commit();
             check(MediaStore.canManageMedia(c),"media management access is missing");
@@ -63,12 +81,21 @@ public final class QueueDeviceTest extends Activity {
             c.startActivity(new Intent(c,ArchiveActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
             int[] state=db.counts(EMAIL);
             long inspectAt=SystemClock.elapsedRealtime()+5500;
-            while (state[4]<10 && state[3]+state[5]==0 && SystemClock.elapsedRealtime()<end) {
+            while ((state[4]<10 || state[5]<2) && state[3]==0 && SystemClock.elapsedRealtime()<end) {
                 SystemClock.sleep(400); state=db.counts(EMAIL);
                 if (SystemClock.elapsedRealtime()>inspectAt) { snapshot(); inspectAt=Long.MAX_VALUE; }
             }
             String note=MediaQueue.prefs(c).getString(MediaQueue.NOTE,"");
-            check(state[4]==10,"queue outcome "+Arrays.toString(state)+" — "+note);
+            check(state[4]==10 && state[5]==2 && state[3]==0,"queue outcome "+Arrays.toString(state)+" — "+note);
+            try (Cursor row=db.getReadableDatabase().rawQuery("SELECT uri,opened,state FROM item WHERE account=? AND location LIKE 'document:fixture.local.archive:%'",new String[]{EMAIL})) {
+                check(row.getCount()==2,"missing deep sources");
+                while (row.moveToNext()) {
+                    check(row.getInt(1)==1 && row.getInt(2)==MediaQueue.HELD,"unconfirmed file cleanup");
+                    try (java.io.InputStream in=c.getContentResolver().openInputStream(Uri.parse(row.getString(0)))) {
+                        check(in!=null && in.read()>=0,"source without a Trash mapping must remain recoverable");
+                    }
+                }
+            }
             Bundle args=new Bundle(); args.putInt(MediaStore.QUERY_ARG_MATCH_TRASHED,MediaStore.MATCH_ONLY);
             try (Cursor rows=c.getContentResolver().query(MediaStore.Images.Media.EXTERNAL_CONTENT_URI,new String[]{"_display_name"},args,null)) {
                 check(rows!=null && rows.getCount()==8,"system Trash must contain 8 photos");
@@ -76,7 +103,7 @@ public final class QueueDeviceTest extends Activity {
             try (Cursor rows=c.getContentResolver().query(MediaStore.Video.Media.EXTERNAL_CONTENT_URI,new String[]{"_display_name"},args,null)) {
                 check(rows!=null && rows.getCount()==2,"system Trash must contain 2 videos");
             }
-            result("Bulk device checks passed: historical scan, bulk error, split retry, targeted read grants, completion and Android Trash.");
+            result("Bulk device checks passed: 24 nested levels, hidden album, old extensionless media, delayed Upload button, automated gesture, user click, late receipt, split retry and Android Trash.");
 
         } catch(Throwable t) {
             result(android.util.Log.getStackTraceString(t));

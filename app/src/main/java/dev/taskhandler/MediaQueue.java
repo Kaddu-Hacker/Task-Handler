@@ -87,27 +87,41 @@ final class MediaQueue extends SQLiteOpenHelper {
     }
 
     // Clear and rebuild visibility atomically. An interrupted scan keeps the previous complete inventory.
-    int scan(Context c, String acct) throws Exception {
+    DeepScan.Coverage scan(Context c, String acct) throws Exception {
         SQLiteDatabase db = getWritableDatabase();
-        int unavailable = 0;
+        DeepScan.Coverage coverage=new DeepScan.Coverage();
         db.beginTransactionNonExclusive();
         try (SQLiteStatement update = db.compileStatement(UPDATE_ITEM); SQLiteStatement insert = db.compileStatement(INSERT_ITEM)) {
             db.execSQL("UPDATE item SET available=0 WHERE account=?", new Object[]{acct});
             Set<String> volumes = Build.VERSION.SDK_INT >= 29 ? MediaStore.getExternalVolumeNames(c) : Collections.singleton("external");
             for (String volume : volumes) {
                 if (!readable(c)) break;
-                String version = Build.VERSION.SDK_INT >= 30 ? MediaStore.getVersion(c, volume) : MediaStore.getVersion(c);
-                if (Build.VERSION.SDK_INT < 33 || partial(c) || granted(c,Manifest.permission.READ_MEDIA_IMAGES))
-                    scanKind(c, acct, volume, version, "image", update, insert);
-                if (Build.VERSION.SDK_INT < 33 || partial(c) || granted(c,Manifest.permission.READ_MEDIA_VIDEO))
-                    scanKind(c, acct, volume, version, "video", update, insert);
+                coverage.volumes++;
+                String version;
+                try { version=Build.VERSION.SDK_INT>=30 ? MediaStore.getVersion(c,volume) : MediaStore.getVersion(c); }
+                catch (SecurityException | IllegalArgumentException unmounted) { coverage.unavailable++; continue; }
+                boolean images=Build.VERSION.SDK_INT<33 || partial(c) || granted(c,Manifest.permission.READ_MEDIA_IMAGES);
+                boolean videos=Build.VERSION.SDK_INT<33 || partial(c) || granted(c,Manifest.permission.READ_MEDIA_VIDEO);
+                for (String kind:new String[]{"image","video"}) {
+                    if (("image".equals(kind) && !images) || ("video".equals(kind) && !videos)) continue;
+                    try { scanKind(c,acct,volume,version,kind,update,insert); }
+                    catch (SecurityException | IllegalArgumentException | java.io.IOException inaccessible) { coverage.unavailable++; }
+                }
+                try { scanOtherMedia(c,db,acct,volume,version,images,videos,update,insert,coverage); }
+                catch (SecurityException | IllegalArgumentException unavailable) { coverage.unavailable++; }
             }
-            for (String grant : prefs(c).getStringSet(TREES, Collections.emptySet()))
-                try { scanFolder(c, db, acct, Uri.parse(grant), update, insert); }
-                catch (SecurityException | IllegalArgumentException | java.io.IOException missing) { unavailable++; }
+            List<String> grants=new ArrayList<>(prefs(c).getStringSet(TREES,Collections.emptySet()));
+            Collections.sort(grants);
+            for (String grant:grants) {
+                try { scanFolder(c,db,acct,Uri.parse(grant),update,insert,coverage); }
+                catch (SecurityException | IllegalArgumentException missing) { coverage.unavailable++; }
+            }
+            try (Cursor oldest=db.rawQuery("SELECT MIN(taken) FROM item WHERE account=? AND available=1 AND taken>0",new String[]{acct})) {
+                if (oldest.moveToFirst()) coverage.oldest=oldest.getLong(0);
+            }
             db.setTransactionSuccessful();
         } finally { db.endTransaction(); }
-        return unavailable;
+        return coverage;
     }
 
     private static void scanKind(Context c, String acct, String volume, String version, String kind,
@@ -157,39 +171,105 @@ final class MediaQueue extends SQLiteOpenHelper {
         } catch (RuntimeException unavailable) { return false; }
     }
 
-    private static void scanFolder(Context c, SQLiteDatabase db, String acct, Uri tree,
-                                   SQLiteStatement update, SQLiteStatement insert) throws Exception {
-        final String[] fields = {"document_id", "mime_type", "_size", "last_modified", "_display_name"};
-        Set<String> visited = new HashSet<>();
-        ArrayDeque<String> dirs = new ArrayDeque<>();
-        dirs.add(DocumentsContract.getTreeDocumentId(tree));
-        while (!dirs.isEmpty()) {
-            if (Thread.currentThread().isInterrupted()) throw new InterruptedException();
-            String dir = dirs.removeLast();
-            if (!visited.add(dir)) continue;
-            Uri children = DocumentsContract.buildChildDocumentsUriUsingTree(tree,dir);
-            try (Cursor rows = c.getContentResolver().query(children, fields, null, null, null)) {
-                if (rows == null) throw new java.io.IOException("Selected folder unavailable");
-                while (rows.moveToNext()) {
-                    String id = rows.getString(0), mime = rows.getString(1);
-                    if (DocumentsContract.Document.MIME_TYPE_DIR.equals(mime)) { dirs.add(id); continue; }
-                    if (mime == null || !(mime.startsWith("image/") || mime.startsWith("video/")) || (!rows.isNull(2) && rows.getLong(2)==0)) continue;
-                    // On external storage the document ID is volume:path. Avoid sending indexed items twice.
-                    String location = "";
-                    if ("com.android.externalstorage.documents".equals(tree.getAuthority()) && id.contains(":")) {
-                        int colon = id.indexOf(':');
-                        String volume = id.substring(0,colon).toLowerCase(Locale.ROOT);
-                        if ("primary".equals(volume)) volume = "external_primary";
-                        location = volume + id.substring(colon);
-                        try (Cursor match=db.rawQuery("SELECT 1 FROM item WHERE account=? AND available=1 AND location=? LIMIT 1",
-                                new String[]{acct,location})) { if (match.moveToFirst()) continue; }
-                    }
-                    Uri uri = DocumentsContract.buildDocumentUriUsingTree(tree,id);
-                    String fp = rows.getLong(2) + "/" + rows.getLong(3) + "/" + rows.getString(4);
-                    seen(update, insert, acct, uri, fp, rows.getLong(3), mime.startsWith("image/")?"image":"video", location);
-                }
+    private static boolean listed(SQLiteDatabase db,String account,String location) {
+        if (location.isEmpty()) return false;
+        try (Cursor match=db.rawQuery("SELECT 1 FROM item WHERE account=? AND available=1 AND location=? LIMIT 1",
+                new String[]{account,location})) { return match.moveToFirst(); }
+    }
+    private static void scanOtherMedia(Context c,SQLiteDatabase db,String acct,String volume,String version,boolean images,
+            boolean videos,SQLiteStatement update,SQLiteStatement insert,DeepScan.Coverage report) throws InterruptedException {
+        List<String> columns=new ArrayList<>(Arrays.asList(columns())); columns.add("mime_type");
+        String filter="_size>0 AND (media_type IS NULL OR media_type NOT IN (1,3)) AND (mime_type LIKE 'image/%' OR mime_type LIKE 'video/%' "+
+            "OR ((mime_type IS NULL OR mime_type='application/octet-stream') AND "+
+            "(_display_name LIKE '%.heic' OR _display_name LIKE '%.dng' OR _display_name LIKE '%.jpg' OR _display_name LIKE '%.jpeg' OR "+
+            "_display_name LIKE '%.png' OR _display_name LIKE '%.mp4' OR _display_name LIKE '%.mov' OR _display_name LIKE '%.mkv')))";
+        if (Build.VERSION.SDK_INT>=29) filter+=" AND is_pending=0";
+        if (Build.VERSION.SDK_INT>=30) filter+=" AND is_trashed=0";
+        Uri collection=MediaStore.Files.getContentUri(volume);
+        try (Cursor row=c.getContentResolver().query(collection,columns.toArray(new String[0]),filter,null,null)) {
+            if (row==null) { report.unavailable++; return; }
+            while (row.moveToNext()) {
+                if (Thread.currentThread().isInterrupted()) throw new InterruptedException();
+                String mime=row.getString(columns.size()-1);
+                if (!DeepScan.isMedia(mime)) mime=DeepScan.typeFromName(row.getString(5));
+                if (!DeepScan.isMedia(mime)) continue;
+                boolean image=mime.startsWith("image/");
+                if ((image && !images) || (!image && !videos)) continue;
+                String location=Build.VERSION.SDK_INT>=29 ? volume+":"+row.getString(6)+row.getString(5) : "";
+                if (listed(db,acct,location)) continue;
+                long taken=row.getLong(2);
+                if (taken<=0) taken=1000L*(row.getLong(3)>0 ? row.getLong(3) : row.getLong(4));
+                seen(update,insert,acct,ContentUris.withAppendedId(collection,row.getLong(0)),fingerprint(row,version),taken,image?"image":"video",location);
+                report.extra++;
             }
         }
+    }
+    private static void scanFolder(Context c,SQLiteDatabase db,String acct,Uri tree,SQLiteStatement update,
+                                   SQLiteStatement insert,DeepScan.Coverage report) throws InterruptedException {
+        final String[] fields={"document_id","mime_type","_size","last_modified","_display_name"};
+        Set<String> visited=new HashSet<>();
+        ArrayDeque<String> dirs=new ArrayDeque<>(); dirs.add(DocumentsContract.getTreeDocumentId(tree));
+        while (!dirs.isEmpty()) {
+            if (Thread.currentThread().isInterrupted()) throw new InterruptedException();
+            String dir=dirs.removeLast(); if (!visited.add(dir)) continue;
+            Uri children=DocumentsContract.buildChildDocumentsUriUsingTree(tree,dir);
+            try (Cursor rows=c.getContentResolver().query(children,fields,null,null,null)) {
+                if (rows==null) { report.unavailable++; continue; }
+                report.directories++;
+                if (rows.getExtras().getBoolean(DocumentsContract.EXTRA_LOADING,false)) report.unavailable++;
+                while (rows.moveToNext()) {
+                    String id=rows.getString(0), mime=rows.getString(1), name=rows.getString(4);
+                    if (id==null || name==null) continue;
+                    if (DocumentsContract.Document.MIME_TYPE_DIR.equals(mime)) {
+                        if (!DeepScan.excluded(name)) dirs.add(id);
+                        continue;
+                    }
+                    if (DeepScan.excluded(name) || (!rows.isNull(2) && rows.getLong(2)==0)) continue;
+                    String location="document:"+tree.getAuthority()+":"+id;
+                    if ("com.android.externalstorage.documents".equals(tree.getAuthority()) && id.contains(":")) {
+                        int split=id.indexOf(':');
+                        String volume=id.substring(0,split).toLowerCase(Locale.ROOT);
+                        if ("primary".equals(volume)) volume=Build.VERSION.SDK_INT>=29?"external_primary":"external";
+                        location=volume+id.substring(split);
+                    }
+                    if (listed(db,acct,location)) continue;
+                    Uri uri=DocumentsContract.buildDocumentUriUsingTree(tree,id);
+                    mime=DeepScan.type(c,uri,name,mime);
+                    if (!DeepScan.isMedia(mime)) continue;
+                    String fp=rows.getLong(2)+"/"+rows.getLong(3)+"/"+name;
+                    // Re-granting the same document through a different parent keeps a verified receipt.
+                    try (Cursor previous=db.rawQuery("SELECT uri,state FROM item WHERE account=? AND location=? AND fingerprint=? AND available=0 LIMIT 1",
+                            new String[]{acct,location,fp})) {
+                        if (previous.moveToFirst() && previous.getInt(1)!=ACTIVE && previous.getInt(1)!=TRASHING) {
+                            Uri old=Uri.parse(previous.getString(0));
+                            if (Objects.equals(old.getAuthority(),uri.getAuthority()) && DocumentsContract.isDocumentUri(c,old) &&
+                                    id.equals(DocumentsContract.getDocumentId(old)) && !old.equals(uri))
+                                db.execSQL("UPDATE OR IGNORE item SET uri=? WHERE account=? AND uri=?",new Object[]{uri.toString(),acct,old.toString()});
+                        }
+                    }
+                    seen(update,insert,acct,uri,fp,rows.getLong(3),mime.startsWith("image/")?"image":"video",location);
+                    report.extra++;
+                }
+            } catch (SecurityException | IllegalArgumentException unavailable) { report.unavailable++; }
+        }
+    }
+
+    static Uri trashUri(Context c,Item item) {
+        if (Build.VERSION.SDK_INT<31) return null;
+        Uri uri=item.uri;
+        try {
+            if (!"media".equals(uri.getAuthority())) uri=MediaStore.getMediaUri(c,uri);
+            if (uri==null || !"media".equals(uri.getAuthority())) return null;
+            List<String> path=uri.getPathSegments();
+            if (path.size()==4 && ("images".equals(path.get(1)) || "video".equals(path.get(1))) && "media".equals(path.get(2))) return uri;
+            try (Cursor row=c.getContentResolver().query(uri,new String[]{"_id","media_type"},null,null,null)) {
+                if (row==null || !row.moveToFirst()) return null;
+                int kind=row.getInt(1);
+                Uri type=kind==1 ? MediaStore.Images.Media.getContentUri(MediaStore.getVolumeName(uri)) :
+                    kind==3 ? MediaStore.Video.Media.getContentUri(MediaStore.getVolumeName(uri)) : null;
+                return type==null ? null : ContentUris.withAppendedId(type,row.getLong(0));
+            }
+        } catch (RuntimeException unavailable) { return null; }
     }
 
     int[] counts(String acct) {

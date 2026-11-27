@@ -16,6 +16,13 @@ public final class UploadContentActivity extends Activity {
     private static final String EMAIL="backup@example.invalid";
     @Override public void onCreate(Bundle saved) {
         super.onCreate(saved);
+        if ("dev.taskhandler.PICK_TEST_ARCHIVE".equals(getIntent().getAction())) {
+            Uri tree=android.provider.DocumentsContract.buildTreeDocumentUri("fixture.local.archive","archive");
+            Intent result=new Intent().setData(tree).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION |
+                Intent.FLAG_GRANT_PREFIX_URI_PERMISSION | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
+            result.setClipData(ClipData.newRawUri("Test archive",tree));
+            setResult(RESULT_OK,result); finish(); return;
+        }
         if ("dev.taskhandler.SEED".equals(getIntent().getAction())) { seed(); finish(); return; }
         boolean multi=Intent.ACTION_SEND_MULTIPLE.equals(getIntent().getAction());
         ArrayList<Uri> uris=multi ? getIntent().getParcelableArrayListExtra(Intent.EXTRA_STREAM) :
@@ -30,16 +37,28 @@ public final class UploadContentActivity extends Activity {
                 email.setId(R.id.account_email); email.setText(EMAIL); row.addView(email); return row;
             }
         }); layout.addView(spinner);
-        Button button=new Button(this); button.setId(R.id.upload_button); button.setText(R.string.photos_uploadtoalbum_upload); layout.addView(button);
+        boolean first=!getPreferences(0).getBoolean("failed",false);
+        boolean early=!first && !getPreferences(0).getBoolean("early",false);
+        Button button=new Button(this) {
+            @Override public boolean performAccessibilityAction(int action,android.os.Bundle args) {
+                if (first && action==android.view.accessibility.AccessibilityNodeInfo.ACTION_CLICK) return false;
+                return super.performAccessibilityAction(action,args);
+            }
+        }; button.setId(R.id.upload_button); button.setText(R.string.photos_uploadtoalbum_upload); layout.addView(button);
         button.setOnClickListener(v -> {
             button.setEnabled(false);
+            if (early) { getPreferences(0).edit().putBoolean("early",true).commit(); finish(); }
             new Thread(() -> {
                 boolean success=true;
                 try {
+                    if (early) android.os.SystemClock.sleep(9500);
                     for (Uri uri:uris) {
                         try (android.database.Cursor row=getContentResolver().query(uri,new String[]{"_display_name"},null,null,null);
                              InputStream in=getContentResolver().openInputStream(uri)) {
-                            if (row==null || !row.moveToFirst() || in.read()<0) throw new IOException("missing original");
+                            if (row==null || !row.moveToFirst() || in==null) throw new IOException("missing original");
+                            byte[] buffer=new byte[1024]; int n; long size=0;
+                            while ((n=in.read(buffer))!=-1) size+=n;
+                            if (size==0) throw new IOException("empty original");
                         }
                     }
                     if (!getPreferences(0).getBoolean("failed",false)) {
@@ -48,9 +67,16 @@ public final class UploadContentActivity extends Activity {
                     }
                 } catch(Exception e) { Log.e("SimulatedPhotos","read failed",e); success=false; }
                 int msg=success ? R.string.photos_uploadtoalbum_upload_complete : R.string.photos_uploadtoalbum_upload_error;
-                runOnUiThread(() -> { Toast.makeText(this,msg,Toast.LENGTH_SHORT).show(); finish(); });
+                runOnUiThread(() -> { Toast.makeText(getApplicationContext(),msg,Toast.LENGTH_SHORT).show(); if (!early) finish(); });
             }).start();
         });
+        if (first || early) {
+            button.setEnabled(false);
+            new android.os.Handler(getMainLooper()).postDelayed(() -> {
+                button.setEnabled(true);
+                if (early) button.performClick(); // A person tapping before the service's next poll.
+            },first ? 30000 : 1000);
+        }
         setContentView(layout);
     }
     private void seed() {
