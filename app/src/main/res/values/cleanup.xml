@@ -1,0 +1,4 @@
+<resources>
+    <string name="cleanup_service_label">Task Handler batch cleanup</string>
+    <string name="cleanup_service_description">When you enable daily cleanup in Task Handler, this service detects the home screen and opens ReVanced Photos. On the verified Free up space screen it can press the button that removes items Photos has already backed up. You can turn this off in Task Handler or Android settings.</string>
+</resources>

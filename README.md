@@ -8,7 +8,16 @@ Tap **Set up backup** in Task Handler. In ReVanced Photos, confirm the backup ac
 
 The supplied APK manifest identifies `app.revanced.android.photos` version `7.84.0.948508402` (version code `52052032`). It declares the browsable paths `/link/backup` and `/link/freeupspace` on `photos.google.com`. Task Handler sends each link specifically to that package. If a version cannot open the link, Task Handler shows the menu path.
 
-Tap **Free up space** to open the Photos cleanup flow and confirm removal there. Photos selects eligible backed-up items and may retain recent files. The APK declares backup services, but no documented third-party contract was found that confirms a completed upload for an individual local file and the active account. Task Handler never deletes user media. Unattended cleanup and locked-screen uploads have not been verified on the signed-in device.
+For a single file, open its **Details** in ReVanced Photos and look for **Backed up**. The app-wide progress bar does not identify individual completed uploads. No documented third-party per-file receipt was found for this build.
+
+To let Photos clean up eligible local copies in batches:
+
+1. Tap **Automatic cleanup → Enable** in Task Handler. In Android Accessibility settings, enable **Task Handler batch cleanup**. If Android does not allow the service on your device, the manual **Free up space** button remains available.
+2. Once a day when the device is unlocked and on the home screen, the service can open the selected Photos app's cleanup page. **Run now** starts a check from Task Handler. **Turn off** cancels future attempts.
+3. Task Handler checks the supplied Photos signing certificate and version code, the foreground cleanup activity, the visible localized backup assurance, and the exact enabled cleanup button in the same window. Photos chooses the files and performs the cleanup. A changed layout, an unrecognized message, or a missing control leaves media alone. The service does not take screenshots, act on system prompts, or directly read or delete user media.
+4. The app distinguishes a submitted cleanup request from a completion reported by Photos. Photos may retain recent items. If Android requires a storage permission or system confirmation, complete that prompt on the phone.
+
+Photos owns background uploads. Task Handler waits for an unlocked screen for UI-based cleanup. Android and the device manufacturer can defer work, including release checks. Cleanup has been checked against the published UI resources in the supplied APK. End-to-end testing with your signed-in phone is still required.
 
 [Editable Android design](https://www.figma.com/design/FmKw5vnLQEDb3OyVWuJ6T2) · [Photos backup settings](https://support.google.com/photos/answer/6193313) · [Free up space](https://support.google.com/photos/answer/6128843)
 

@@ -19,7 +19,7 @@ import java.util.Date;
 
 public final class MainActivity extends Activity implements SharedPreferences.OnSharedPreferenceChangeListener {
     static final String UPDATES = "dev.taskhandler.SHOW_UPDATES";
-    private static final String PHOTOS = "app.revanced.android.photos";
+    private static final String PHOTOS = CleanupService.PHOTOS;
     private static final int INK = 0xff152e2a, MUTED = 0xff506560, PINE = 0xff163c35, MINT = 0xffc7f2db,
         PAPER = 0xfff4f7f2, WHITE = 0xffffffff;
     private final Handler ui = new Handler(Looper.getMainLooper());
@@ -45,10 +45,12 @@ public final class MainActivity extends Activity implements SharedPreferences.On
     }
 
     @Override public void onResume() {
-        super.onResume(); visible = true; prefs.registerOnSharedPreferenceChangeListener(this); render(); autoInstall();
+        super.onResume(); visible = true; prefs.registerOnSharedPreferenceChangeListener(this);
+        CleanupService.prefs(this).registerOnSharedPreferenceChangeListener(this); render(); autoInstall();
     }
     @Override public void onPause() {
-        visible = false; prefs.unregisterOnSharedPreferenceChangeListener(this); ui.removeCallbacks(refresh); super.onPause();
+        visible = false; prefs.unregisterOnSharedPreferenceChangeListener(this);
+        CleanupService.prefs(this).unregisterOnSharedPreferenceChangeListener(this); ui.removeCallbacks(refresh); super.onPause();
     }
     @Override public void onSaveInstanceState(Bundle b) { super.onSaveInstanceState(b); b.putBoolean("updates", updates); }
     @Override public void onNewIntent(Intent i) { super.onNewIntent(i); if (UPDATES.equals(i.getAction())) { updates = true; render(); } }
@@ -104,6 +106,10 @@ public final class MainActivity extends Activity implements SharedPreferences.On
             divider(settings);
             section(settings, "Free up space", "Review and confirm cleanup of backed-up items in ReVanced Photos.", () ->
                 openPhotosLink("freeupspace", "Free up space", "Open your Photos profile → Free up space on this device to review eligible items."));
+            divider(settings);
+            String cleanup = !CleanupService.optedIn(this) ? "Off · Set up daily cleanup of backed-up items." :
+                cleanupAccess() ? CleanupService.status(this) : "Setup incomplete · Enable the batch cleanup service in Android settings.";
+            section(settings, "Automatic cleanup", cleanup, this::cleanupSettings);
         }
         setContentView(scroll);
     }
@@ -214,12 +220,46 @@ public final class MainActivity extends Activity implements SharedPreferences.On
         }
     }
 
-    private void openPhotosLink(String page, String title, String fallback) {
+    static Intent photosLink(String page) {
         Uri link = Uri.parse("https://photos.google.com/link/").buildUpon().appendPath(page).build();
-        Intent target = new Intent(Intent.ACTION_VIEW, link)
+        return new Intent(Intent.ACTION_VIEW, link)
             .addCategory(Intent.CATEGORY_BROWSABLE).setPackage(PHOTOS);
+    }
+
+    private boolean cleanupAccess() {
+        android.view.accessibility.AccessibilityManager manager = getSystemService(android.view.accessibility.AccessibilityManager.class);
+        for (android.accessibilityservice.AccessibilityServiceInfo service : manager.getEnabledAccessibilityServiceList(
+                android.accessibilityservice.AccessibilityServiceInfo.FEEDBACK_ALL_MASK)) {
+            android.content.pm.ServiceInfo info = service.getResolveInfo().serviceInfo;
+            if (getPackageName().equals(info.packageName) && CleanupService.class.getName().equals(info.name)) return true;
+        }
+        return false;
+    }
+
+    private void cleanupSettings() {
+        boolean enabled = CleanupService.optedIn(this);
+        boolean access = cleanupAccess();
+        AlertDialog.Builder prompt = new AlertDialog.Builder(this).setTitle("Automatic cleanup").setNegativeButton("Close", null);
+        if (enabled) prompt.setNeutralButton("Turn off", (dialog, which) -> CleanupService.enable(this, false));
+        if (enabled && access) {
+            prompt.setMessage(CleanupService.status(this) + "\n\nA daily check opens Photos when the phone is unlocked and at Home. Run now starts a check immediately.")
+                .setPositiveButton("Run now", (dialog, which) -> CleanupService.runNow(this));
+        } else {
+            prompt.setMessage("Once a day, Task Handler can open ReVanced Photos after your phone is unlocked and at Home. It reads the cleanup screen and presses Free up space when Photos says the batch is backed up. This removes local copies without asking you about each file. Android may show its own permission prompt.\n\nEnable Task Handler batch cleanup in Android Accessibility settings. You can turn it off here at any time.")
+                .setPositiveButton(enabled ? "Open settings" : "Enable", (dialog, which) -> {
+                    CleanupService.enable(this, true);
+                    if (!access) {
+                        try { startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)); }
+                        catch (ActivityNotFoundException e) { message("Accessibility settings", "Open Android Settings → Accessibility → Task Handler batch cleanup."); }
+                    }
+                });
+        }
+        prompt.show();
+    }
+
+    private void openPhotosLink(String page, String title, String fallback) {
         try {
-            startActivity(target);
+            startActivity(photosLink(page));
         } catch (ActivityNotFoundException | SecurityException e) {
             if (photos() == null) {
                 openPhotos();
