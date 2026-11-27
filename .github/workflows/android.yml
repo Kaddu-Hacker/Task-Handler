@@ -1,0 +1,99 @@
+name: Android APK
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: android-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  preview:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - run: sdkmanager 'platforms;android-35' 'build-tools;35.0.0' >/dev/null
+      - run: bash scripts/build.sh preview "$GITHUB_RUN_NUMBER"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: task-handler-pr-preview
+          path: build/preview/task-handler.apk
+  build:
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Ensure Android SDK packages
+        run: sdkmanager 'platforms;android-35' 'build-tools;35.0.0' >/dev/null
+      - name: Select build and load signing identity
+        id: signing
+        env:
+          BUNDLE: ${{ secrets.ANDROID_SIGNING_BUNDLE }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          if [[ -z "$BUNDLE" ]]; then
+            echo "mode=preview" >> "$GITHUB_OUTPUT"
+            echo "Preview only. Configure ANDROID_SIGNING_BUNDLE for installable release updates." >> "$GITHUB_STEP_SUMMARY"
+          else
+            python3 - <<'PY'
+          import os, json, base64, pathlib
+          data = json.loads(os.environ["BUNDLE"])
+          path = pathlib.Path(os.environ["RUNNER_TEMP"])
+          (path / "task-handler.p12").write_bytes(base64.b64decode(data["pkcs12"], validate=True))
+          (path / "task-handler.pass").write_text(data["password"])
+          PY
+            echo "mode=release" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Build and verify APK
+        env:
+          MODE: ${{ steps.signing.outputs.mode }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ "$MODE" == release ]]; then
+            export SIGNING_KEYSTORE="$RUNNER_TEMP/task-handler.p12"
+            export STORE_PASSWORD="$(cat "$RUNNER_TEMP/task-handler.pass")"
+          fi
+          bash scripts/build.sh "$MODE" "$GITHUB_RUN_NUMBER"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: task-handler-${{ steps.signing.outputs.mode }}-${{ github.run_number }}
+          path: build/${{ steps.signing.outputs.mode }}/task-handler.apk
+      - name: Publish signed release
+        if: steps.signing.outputs.mode == 'release'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tag="v1.$GITHUB_RUN_NUMBER"
+          if gh release view "$tag" >/dev/null 2>&1; then
+            echo "Release $tag already exists."
+            exit 0
+          fi
+          head=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)
+          if [[ "$head" != "$GITHUB_SHA" ]]; then
+            echo "A newer commit is on main; skipping publication."
+            exit 0
+          fi
+          gh release create "$tag" build/release/task-handler.apk --target "$GITHUB_SHA" \
+            --title "Task Handler 1.$GITHUB_RUN_NUMBER" --notes "Android release built from $GITHUB_SHA."
+      - name: Remove temporary signing material
+        if: always()
+        run: rm -f "$RUNNER_TEMP/task-handler.p12" "$RUNNER_TEMP/task-handler.pass"
