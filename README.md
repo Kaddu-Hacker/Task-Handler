@@ -31,7 +31,7 @@ bash scripts/configure-signing.sh
 
 This creates a stable PKCS12 identity outside the repository, saves it as the repository Actions secret `ANDROID_SIGNING_BUNDLE`, and starts the first release build. Back up the generated keystore and password separately from the repository. Existing signing secrets are preserved. Someone with access to change workflows on the release branch can change how its signing credentials are used.
 
-Pushes to `main` build `task-handler.apk`. A signed release appears under **Releases** with tag `v1.<workflow run number>`. Before signing is configured, Actions produces an installable preview artifact with a separate app ID. Preview builds cannot update the release installation.
+Pushes to `main` publish `task-handler.apk` under [Releases](https://github.com/Kaddu-Hacker/Task-Handler/releases). Before release signing is configured, the APK appears as a **Pre-release** tagged `v1.<workflow run number>-preview`. Each preview uses a temporary signing key and a separate app ID from production. After signing is configured, builds use the stable signing identity and are published as regular releases tagged `v1.<workflow run number>`. The in-app updater uses regular releases.
 
 ## Enable updates on the phone
 
