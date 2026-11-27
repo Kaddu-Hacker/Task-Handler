@@ -97,11 +97,16 @@ final class MediaQueue extends SQLiteOpenHelper {
             for (String volume : volumes) {
                 if (!readable(c)) break;
                 coverage.volumes++;
-                String version = Build.VERSION.SDK_INT >= 30 ? MediaStore.getVersion(c, volume) : MediaStore.getVersion(c);
+                String version;
+                try { version=Build.VERSION.SDK_INT>=30 ? MediaStore.getVersion(c,volume) : MediaStore.getVersion(c); }
+                catch (SecurityException | IllegalArgumentException unmounted) { coverage.unavailable++; continue; }
                 boolean images=Build.VERSION.SDK_INT<33 || partial(c) || granted(c,Manifest.permission.READ_MEDIA_IMAGES);
                 boolean videos=Build.VERSION.SDK_INT<33 || partial(c) || granted(c,Manifest.permission.READ_MEDIA_VIDEO);
-                if (images) scanKind(c,acct,volume,version,"image",update,insert);
-                if (videos) scanKind(c,acct,volume,version,"video",update,insert);
+                for (String kind:new String[]{"image","video"}) {
+                    if (("image".equals(kind) && !images) || ("video".equals(kind) && !videos)) continue;
+                    try { scanKind(c,acct,volume,version,kind,update,insert); }
+                    catch (SecurityException | IllegalArgumentException | java.io.IOException inaccessible) { coverage.unavailable++; }
+                }
                 try { scanOtherMedia(c,db,acct,volume,version,images,videos,update,insert,coverage); }
                 catch (SecurityException | IllegalArgumentException unavailable) { coverage.unavailable++; }
             }

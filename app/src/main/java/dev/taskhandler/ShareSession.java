@@ -98,7 +98,7 @@ final class ShareSession {
             // A person can tap before the first scheduled poll or while ACTION_CLICK is pending.
             if (!s.returned && !s.manualEligible && MediaQueue.running(service) && ArchiveJob.unlocked(service)) s.inspect(service,false);
             if (s.manualEligible && e.getWindowId()==s.window && e.getEventTime()>=s.checkedAt-1500 &&
-                    e.getEventTime()-s.checkedAt<=3000 && s.isButton(e.getSource())) {
+                    e.getEventTime()-s.checkedAt<=3000 && s.uploadClick(e)) {
                 s.submitted(e.getEventTime());
                 if (s.returned) s.scheduleReceipt();
             }
@@ -157,6 +157,15 @@ final class ShareSession {
         return id(n,"upload_button") && n.getWindowId()==window &&
             ShareEvidence.buttonMatches(label(n).toString(),upload,resources.getConfiguration().getLocales().get(0));
     }
+    private boolean uploadClick(AccessibilityEvent e) {
+        AccessibilityNodeInfo source=e.getSource();
+        if (source!=null) return isButton(source);
+        // An immediate finish can detach the view before Android delivers its click event.
+        if (!"android.widget.Button".contentEquals(String.valueOf(e.getClassName()))) return false;
+        for (CharSequence text:e.getText()) if (text!=null && ShareEvidence.buttonMatches(text.toString(),upload,
+                resources.getConfiguration().getLocales().get(0))) return true;
+        return false;
+    }
     private void inspect(CleanupService service,boolean act) {
         AccessibilityNodeInfo root=service.getRootInActiveWindow();
         if (!owner(root)) return;
@@ -170,8 +179,9 @@ final class ShareSession {
         manualEligible=false;
         if (!selectedEmail(spinner)) { waiting="Waiting for the saved account in ReVanced Photos."; return; }
         String visible=label(count).toString();
-        if (!CleanupService.sameMessage(visible,quantity)) {
-            int accepted=0;
+        int displayed=ShareEvidence.fileCount(visible);
+        if (!CleanupService.sameMessage(visible,quantity) && displayed!=batch.items.size()) {
+            int accepted=displayed>0 && displayed<batch.items.size() ? displayed : 0;
             for (int n=1;n<batch.items.size();n++) if (CleanupService.sameMessage(visible,resources.getQuantityString(quantityId,n,n))) { accepted=n; break; }
             long now=SystemClock.uptimeMillis();
             if (accepted!=smaller) { smaller=accepted; countChangedAt=now; }
@@ -197,6 +207,8 @@ final class ShareSession {
         android.graphics.Rect bounds=new android.graphics.Rect(),screen=new android.graphics.Rect();
         button.getBoundsInScreen(bounds); root.getBoundsInScreen(screen);
         if (!bounds.intersect(screen) || bounds.isEmpty() || !root.isVisibleToUser() || !ArchiveJob.unlocked(app)) return;
+        AccessibilityNodeInfo active=service.getRootInActiveWindow();
+        if (!owner(active) || active.getWindowId()!=window || !button.refresh() || !button.isVisibleToUser() || !button.isEnabled()) return;
         android.graphics.Path path=new android.graphics.Path(); path.moveTo(bounds.exactCenterX(),bounds.exactCenterY());
         android.accessibilityservice.GestureDescription gesture=new android.accessibilityservice.GestureDescription.Builder()
             .addStroke(new android.accessibilityservice.GestureDescription.StrokeDescription(path,0,70)).build();

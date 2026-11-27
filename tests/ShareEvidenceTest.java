@@ -11,6 +11,8 @@ public final class ShareEvidenceTest {
         check(ShareEvidence.buttonMatches("UPLOAD","Upload",java.util.Locale.ENGLISH),"Android all-caps button");
         check(ShareEvidence.buttonMatches("Upload","Upload",java.util.Locale.ENGLISH),"standard upload button");
         check(!ShareEvidence.buttonMatches("RETRY UPLOAD","Upload",java.util.Locale.ENGLISH),"different action");
+        check(ShareEvidence.fileCount("१२ फ़ाइलें")==12,"per-app language in the verified file-count field");
+        check(ShareEvidence.fileCount("3 / 12")==-1 && ShareEvidence.fileCount("100%")==-1,"progress must not match selected file count");
         ShareEvidence s=new ShareEvidence();
         message(s,TARGET,TOAST,"Upload complete",1); s.submit(5); s.returned(30);
         message(s,"com.google.android.apps.photos",TOAST,"Upload complete",25);
@@ -28,6 +30,9 @@ public final class ShareEvidenceTest {
         message(s,TARGET,TOAST,"Upload complete",28050); check(s.outcome()==1,"delayed confirmation after a fast return");
         s=new ShareEvidence(); s.submit(4); message(s,TARGET,TOAST,"Upload complete",50); s.invalidate(); s.returned(60);
         check(s.outcome()==0,"replacement window or interrupted service");
+        s=new ShareEvidence(); message(s,TARGET,TOAST,"Upload complete",105); s.returned(110);
+        check(s.outcome()==0,"toast with no attributable click");
+        s.submit(100); check(s.outcome()==1,"out-of-order delivery of verified click and toast");
         System.out.println("Bulk share evidence checks passed.");
     }
 }

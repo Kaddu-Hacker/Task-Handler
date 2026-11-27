@@ -12,7 +12,20 @@ import java.util.Arrays;
 public final class QueueDeviceTest extends Activity {
     private static final String EMAIL="backup@example.invalid";
     private void check(boolean ok,String reason) { if (!ok) throw new AssertionError(reason); }
-    @Override public void onCreate(Bundle args) { super.onCreate(args); new Thread(this::verify).start(); }
+    @Override public void onCreate(Bundle args) {
+        super.onCreate(args);
+        if (args==null) startActivityForResult(new Intent("dev.taskhandler.PICK_TEST_ARCHIVE").setClassName(
+            "app.revanced.android.photos","com.google.android.apps.photos.upload.intent.UploadContentActivity"),73);
+    }
+    @Override protected void onActivityResult(int code,int status,Intent data) {
+        super.onActivityResult(code,status,data);
+        if (code!=73) return;
+        try {
+            check(status==RESULT_OK && data!=null && data.getData()!=null,"test archive selection");
+            getContentResolver().takePersistableUriPermission(data.getData(),Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            new Thread(this::verify).start();
+        } catch (Throwable e) { result(android.util.Log.getStackTraceString(e)); }
+    }
     private void result(String text) {
         android.util.Log.i("BulkDeviceTest",text);
         try (java.io.FileOutputStream f=openFileOutput("device-result.tmp",MODE_PRIVATE)) {
@@ -53,7 +66,6 @@ public final class QueueDeviceTest extends Activity {
             check(b.items.size()==4,"retry did not split the batch"); db.finish(b.token,MediaQueue.QUEUED);
             db.getWritableDatabase().execSQL("UPDATE item SET due=0,cap=256 WHERE account=?",new Object[]{EMAIL});
             Uri tree=android.provider.DocumentsContract.buildTreeDocumentUri("fixture.local.archive","archive");
-            c.getContentResolver().takePersistableUriPermission(tree,Intent.FLAG_GRANT_READ_URI_PERMISSION);
             MediaQueue.prefs(c).edit().putStringSet(MediaQueue.TREES,java.util.Collections.singleton(tree.toString())).commit();
             DeepScan.Coverage coverage=db.scan(c,EMAIL);
             check(coverage.directories>=25 && coverage.extra==2 && coverage.oldest<=1262304000000L,"recursive scan missed old unindexed media");

@@ -16,6 +16,13 @@ public final class UploadContentActivity extends Activity {
     private static final String EMAIL="backup@example.invalid";
     @Override public void onCreate(Bundle saved) {
         super.onCreate(saved);
+        if ("dev.taskhandler.PICK_TEST_ARCHIVE".equals(getIntent().getAction())) {
+            Uri tree=android.provider.DocumentsContract.buildTreeDocumentUri("fixture.local.archive","archive");
+            Intent result=new Intent().setData(tree).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION |
+                Intent.FLAG_GRANT_PREFIX_URI_PERMISSION | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
+            result.setClipData(ClipData.newRawUri("Test archive",tree));
+            setResult(RESULT_OK,result); finish(); return;
+        }
         if ("dev.taskhandler.SEED".equals(getIntent().getAction())) { seed(); finish(); return; }
         boolean multi=Intent.ACTION_SEND_MULTIPLE.equals(getIntent().getAction());
         ArrayList<Uri> uris=multi ? getIntent().getParcelableArrayListExtra(Intent.EXTRA_STREAM) :
@@ -73,9 +80,6 @@ public final class UploadContentActivity extends Activity {
         setContentView(layout);
     }
     private void seed() {
-        Uri tree=android.provider.DocumentsContract.buildTreeDocumentUri("fixture.local.archive","archive");
-        grantUriPermission("dev.taskhandler.preview",tree,Intent.FLAG_GRANT_READ_URI_PERMISSION |
-            Intent.FLAG_GRANT_PREFIX_URI_PERMISSION | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
         for (int i=0;i<10;i++) {
             boolean video=i>=8;
             ContentValues values=new ContentValues();

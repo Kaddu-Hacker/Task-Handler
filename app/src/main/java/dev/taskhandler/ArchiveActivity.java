@@ -160,6 +160,13 @@ public final class ArchiveActivity extends Activity {
                 .setOnCancelListener(d -> wantsStart=false).show(); return;
         }
         if (!MediaQueue.readable(this) && prefs.getStringSet(MediaQueue.TREES,Collections.emptySet()).isEmpty()) { requestMedia(); return; }
+        if (MediaQueue.readable(this) && !MediaQueue.full(this) && !prefs.getBoolean("explainedPartialLibrary",false)) {
+            prefs.edit().putBoolean("explainedPartialLibrary",true).apply();
+            new AlertDialog.Builder(this).setTitle("Only part of your media library is visible")
+                .setMessage("Android granted access to a selection of photos or videos. Choose full photo and video access to include your older library. Your selected folders are scanned separately.")
+                .setPositiveButton("Choose media access",(d,w) -> requestMedia()).setNegativeButton("Keep current access",(d,w) -> later(350))
+                .setOnCancelListener(d -> wantsStart=false).show(); return;
+        }
         if (!CleanupService.available()) {
             if (serviceRequested) { wantsStart=false; note("Enable Task Handler photo automation in Accessibility, then start backup."); return; }
             serviceRequested=true;
