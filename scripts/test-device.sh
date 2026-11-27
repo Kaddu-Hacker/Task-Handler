@@ -53,6 +53,11 @@ adb shell pm grant "$app" android.permission.READ_MEDIA_IMAGES
 adb shell pm grant "$app" android.permission.READ_MEDIA_VIDEO
 adb shell pm grant "$app" android.permission.ACCESS_MEDIA_LOCATION
 adb shell appops set "$app" MANAGE_MEDIA allow
+# This disposable headless emulator has no operator to dismiss unrelated launcher crash dialogs.
+adb shell settings put global hide_error_dialogs 1
+adb shell settings put secure anr_show_background 0
+adb shell settings put system screen_off_timeout 1800000
+adb shell svc power stayon true
 adb shell settings put global captive_portal_mode 0
 adb shell input keyevent KEYCODE_WAKEUP
 adb shell wm dismiss-keyguard

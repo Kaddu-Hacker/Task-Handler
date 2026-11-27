@@ -45,7 +45,7 @@ jobs:
         with:
           api-level: 35
           arch: x86_64
-          target: google_apis
+          target: default
           disable-animations: true
           script: bash scripts/test-device.sh
   build:
