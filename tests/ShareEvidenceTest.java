@@ -22,8 +22,10 @@ public final class ShareEvidenceTest {
         s=new ShareEvidence(); s.submit(9); message(s,TARGET,TOAST,"Error, could not upload media",30);
         check(s.outcome()==0,"failure without returning");
         s.returned(34); check(s.outcome()==2,"explicit failure is retryable");
-        s=new ShareEvidence(); s.submit(3); message(s,TARGET,TOAST,"Upload complete",30); s.returned(30000);
+        s=new ShareEvidence(); s.submit(3); message(s,TARGET,TOAST,"Upload complete",30); s.returned(ShareEvidence.GRACE+30001);
         check(s.outcome()==0,"unrelated later return");
+        s=new ShareEvidence(); s.submit(10); s.returned(50);
+        message(s,TARGET,TOAST,"Upload complete",28050); check(s.outcome()==1,"delayed confirmation after a fast return");
         s=new ShareEvidence(); s.submit(4); message(s,TARGET,TOAST,"Upload complete",50); s.invalidate(); s.returned(60);
         check(s.outcome()==0,"replacement window or interrupted service");
         System.out.println("Bulk share evidence checks passed.");

@@ -1,202 +1,265 @@
 package dev.taskhandler;
 
-import android.content.Context;
+import android.content.*;
 import android.content.res.Resources;
-import android.os.Handler;
-import android.os.Looper;
-import android.os.SystemClock;
+import android.os.*;
 import android.view.accessibility.AccessibilityEvent;
 import android.view.accessibility.AccessibilityNodeInfo;
-import java.util.List;
+import java.util.*;
 
-/** One outstanding upload activity per process, with only a read grant to the requested original. */
+/** One account-checked, package-scoped Photos activity and one batch in flight. */
 final class ShareSession {
-    static final String SCREEN = "com.google.android.apps.photos.upload.intent.UploadContentActivity";
-    private static final Handler main = new Handler(Looper.getMainLooper());
+    static final String SCREEN="com.google.android.apps.photos.upload.intent.UploadContentActivity";
+    private static final String ORIGINAL_RES="com.google.android.apps.photos";
+    private static final Handler main=new Handler(Looper.getMainLooper());
     private static ShareSession current;
     final MediaQueue.Batch batch;
     private final Context app;
-    private final String account, success, error, loadError, quantity, upload;
+    private final String account,success,error,loadError,upload,quantity;
     private final Resources resources;
     private final int quantityId;
-    private int accepted;
-    private final ShareEvidence evidence = new ShareEvidence();
-    private int window = -1;
-    private String waiting = "Waiting for the verified upload activity.";
-    private long expires;
-    private final android.graphics.Rect spinnerBounds=new android.graphics.Rect();
-    private boolean returned, closing, wrongCount, loadFailed;
-    private Runnable abandonScreen;
-    private final Runnable timeout = this::timeout;
+    private final ShareEvidence evidence=new ShareEvidence();
+    private final Runnable poll=this::poll;
+    private final Runnable finishReceipt=this::finishReceipt;
+    private final long started=SystemClock.uptimeMillis();
+    private int window=-1;
+    private boolean returned,closing,loadFailed,manualEligible,pendingGesture;
+    private long checkedAt,lastAction,returnedAt;
+    private String waiting="Waiting for the verified Photos upload screen.";
+    private String shown="";
+    private int smaller;
+    private long countChangedAt;
 
-    private ShareSession(Context c, MediaQueue.Batch batch, String account, Resources r) {
-        app = c.getApplicationContext(); this.batch = batch; this.account = account; resources=r;
-        success = string(r,"photos_uploadtoalbum_upload_complete");
-        error = string(r,"photos_uploadtoalbum_upload_error");
-        loadError = string(r,"photos_uploadtoalbum_load_error");
-        upload = string(r,"photos_uploadtoalbum_upload");
-        quantityId = r.getIdentifier("photos_uploadtoalbum_upload_media_num_files","plurals",CleanupService.PHOTOS);
-        quantity = quantityId == 0 ? "" : r.getQuantityString(quantityId,batch.items.size(),batch.items.size());
+    private ShareSession(Context c,MediaQueue.Batch batch,String account,Resources r) {
+        app=c.getApplicationContext(); this.batch=batch; this.account=account; resources=r;
+        success=string("photos_uploadtoalbum_upload_complete");
+        error=string("photos_uploadtoalbum_upload_error");
+        loadError=string("photos_uploadtoalbum_load_error");
+        upload=string("photos_uploadtoalbum_upload");
+        quantityId=resource("plurals","photos_uploadtoalbum_upload_media_num_files");
+        quantity=quantityId==0 ? "" : r.getQuantityString(quantityId,batch.items.size(),batch.items.size());
     }
-    private static String string(Resources r, String name) {
-        int id = r.getIdentifier(name,"string",CleanupService.PHOTOS);
-        return id == 0 ? "" : r.getString(id);
+    private int resource(String type,String name) {
+        int id=resources.getIdentifier(name,type,CleanupService.PHOTOS);
+        return id!=0 ? id : resources.getIdentifier(name,type,ORIGINAL_RES);
     }
+    private String string(String name) { int id=resource("string",name); return id==0 ? "" : resources.getString(id); }
 
-    static ShareSession begin(Context c, MediaQueue.Batch batch, String account, Resources resources, Runnable cancelScreen) {
-        if (current != null) throw new IllegalStateException("Another upload is open");
-        ShareSession session = new ShareSession(c,batch,account,resources);
-        if (session.quantity.isEmpty() || session.upload.isEmpty() || session.success.isEmpty() || session.error.isEmpty())
-            throw new IllegalStateException("Photos upload resources unavailable");
-        current = session;
-        CleanupService.observeShare(true);
-        session.abandonScreen = cancelScreen;
-        session.expires=SystemClock.uptimeMillis()+25000;
-        main.postDelayed(session.timeout,350);
-        return session;
+    static void begin(Context c,MediaQueue.Batch b,String account,Resources res) {
+        if (current!=null) throw new IllegalStateException("A share is already open");
+        ShareSession s=new ShareSession(c,b,account,res);
+        if (s.quantity.isEmpty() || s.upload.isEmpty() || s.success.isEmpty() || s.error.isEmpty())
+            throw new IllegalStateException("Missing Photos resources");
+        current=s;
+        // The activity can return before a delayed result. Keep each read grant valid until this batch settles.
+        try {
+            for (MediaQueue.Item item:b.items) c.grantUriPermission(CleanupService.PHOTOS,b.grant(item),Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            CleanupService.observeShare(true); main.post(s.poll);
+        } catch (RuntimeException unavailable) { s.revoke(); current=null; throw unavailable; }
     }
-    static String token() { return current == null ? null : current.batch.token; }
-    static void reattach(String token, Runnable cancelScreen) {
-        if (current != null && current.batch.token.equals(token)) current.abandonScreen = cancelScreen;
+    private void revoke() {
+        for (MediaQueue.Item item:batch.items) try {
+            app.revokeUriPermission(CleanupService.PHOTOS,batch.grant(item),Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        } catch (SecurityException ignored) {}
     }
-    static void launchFailed() { if (current != null) current.complete(ShareEvidence.UNKNOWN); }
-    static void disconnected() { if (current != null) current.evidence.invalidate(); }
+    static String token() { return current==null ? null : current.batch.token; }
+    static void launchFailed() { if (current!=null) current.complete(ShareEvidence.UNKNOWN); }
+    static void disconnected() { if (current!=null) current.evidence.invalidate(); }
 
-    private void timeout() {
-        if (current != this || returned || evidence.pressed()) return;
-        if (!ArchiveJob.unlocked(app)) { expires=SystemClock.uptimeMillis()+25000; main.postDelayed(timeout,1000); return; }
-        CleanupService service=CleanupService.activeService();
-        if (window>=0 && service!=null) inspect(service);
-        if (evidence.pressed()) return;
-        if (SystemClock.uptimeMillis()<expires) { main.postDelayed(timeout,400); return; }
-        if (wrongCount) {
-            if (accepted>0) MediaQueue.prefs(app).edit().putInt("batchCeiling",accepted).apply();
-            if (abandonScreen != null) abandonScreen.run();
-            complete(ShareEvidence.ERROR);
+    private void hint(String text) {
+        if (!text.equals(shown)) { shown=text; MediaQueue.prefs(app).edit().putString(MediaQueue.NOTE,text).apply(); }
+    }
+    private void poll() {
+        if (current!=this || closing || returned || evidence.pressed()) return;
+        if (ArchiveJob.unlocked(app) && MediaQueue.running(app)) {
+            CleanupService service=CleanupService.activeService();
+            if (service!=null) inspect(service,true);
+            if (!evidence.pressed() && SystemClock.uptimeMillis()-started>4000) hint(waiting);
+        }
+        if (!evidence.pressed()) main.postDelayed(poll,500);
+    }
+    static void event(CleanupService service,AccessibilityEvent e) {
+        ShareSession s=current;
+        if (s==null || s.closing || !CleanupService.PHOTOS.contentEquals(String.valueOf(e.getPackageName()))) return;
+        int type=e.getEventType();
+        if (type==AccessibilityEvent.TYPE_NOTIFICATION_STATE_CHANGED || type==AccessibilityEvent.TYPE_ANNOUNCEMENT) {
+            boolean toast="android.widget.Toast".contentEquals(String.valueOf(e.getClassName()));
+            if (!toast) return;
+            List<CharSequence> parts=new ArrayList<>(e.getText());
+            if (e.getContentDescription()!=null) parts.add(e.getContentDescription());
+            for (CharSequence part:parts) if (part!=null) {
+                if (!s.evidence.pressed() && CleanupService.sameMessage(part.toString(),s.loadError)) s.loadFailed=true;
+                s.evidence.toast(CleanupService.PHOTOS,"android.widget.Toast",part.toString(),s.success,s.error,e.getEventTime());
+            }
+            if (s.returned) s.scheduleReceipt();
             return;
         }
-        MediaQueue.prefs(app).edit().putBoolean(MediaQueue.RUN,false)
-            .putString(MediaQueue.NOTE,"Paused. "+waiting+" The originals are held for review.").apply();
-        if (abandonScreen != null) abandonScreen.run();
-        complete(ShareEvidence.UNKNOWN);
-    }
-
-    static void event(CleanupService service, AccessibilityEvent e) {
-        ShareSession s = current;
-        if (s == null || s.closing || !CleanupService.PHOTOS.contentEquals(String.valueOf(e.getPackageName()))) return;
-        if (e.getEventType() == AccessibilityEvent.TYPE_NOTIFICATION_STATE_CHANGED) {
-            for (CharSequence text : e.getText()) if (text != null) {
-                if (!s.evidence.pressed() && "android.widget.Toast".contentEquals(String.valueOf(e.getClassName())) &&
-                        CleanupService.sameMessage(text.toString(),s.loadError)) s.loadFailed=true;
-                s.evidence.toast(String.valueOf(e.getPackageName()),String.valueOf(e.getClassName()),
-                    text.toString(),s.success,s.error,e.getEventTime());
+        if (type==AccessibilityEvent.TYPE_VIEW_CLICKED && !s.evidence.pressed()) {
+            // A person can tap before the first scheduled poll or while ACTION_CLICK is pending.
+            if (!s.returned && !s.manualEligible && MediaQueue.running(service) && ArchiveJob.unlocked(service)) s.inspect(service,false);
+            if (s.manualEligible && e.getWindowId()==s.window && e.getEventTime()>=s.checkedAt-1500 &&
+                    e.getEventTime()-s.checkedAt<=3000 && s.isButton(e.getSource())) {
+                s.submitted(e.getEventTime());
+                if (s.returned) s.scheduleReceipt();
             }
             return;
         }
         if (s.returned || !MediaQueue.running(service) || !ArchiveJob.unlocked(service)) return;
-        if (e.getEventType() == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED && SCREEN.contentEquals(String.valueOf(e.getClassName()))) {
-            if (s.evidence.pressed() && s.window != e.getWindowId()) s.evidence.invalidate();
-            s.window = e.getWindowId();
-            s.waiting = "Waiting for the ReVanced upload controls.";
+        if (type==AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED && SCREEN.contentEquals(String.valueOf(e.getClassName()))) {
+            if (s.evidence.pressed() && s.window>=0 && s.window!=e.getWindowId()) s.evidence.invalidate();
+            s.window=e.getWindowId();
         }
-        if (s.window >= 0 && e.getWindowId() == s.window && !s.evidence.pressed()) s.inspect(service);
+        if (!s.evidence.pressed()) s.inspect(service,true);
     }
-
-    private static AccessibilityNodeInfo node(AccessibilityNodeInfo root, String id) {
-        List<AccessibilityNodeInfo> nodes = root.findAccessibilityNodeInfosByViewId(CleanupService.PHOTOS+":id/"+id);
-        if (nodes.size() != 1) return null;
-        AccessibilityNodeInfo n = nodes.get(0);
-        return n.isVisibleToUser() && n.getWindowId() == root.getWindowId() &&
-            CleanupService.PHOTOS.contentEquals(String.valueOf(n.getPackageName())) ? n : null;
+    private static boolean owner(AccessibilityNodeInfo n) {
+        return n!=null && CleanupService.PHOTOS.contentEquals(String.valueOf(n.getPackageName()));
     }
-    private boolean selectedEmail(AccessibilityNodeInfo root,AccessibilityNodeInfo spinner) {
-        AccessibilityNodeInfo email=node(root,"account_email");
-        if (email!=null) {
-            android.graphics.Rect bounds=new android.graphics.Rect();
-            spinner.getBoundsInScreen(spinnerBounds); email.getBoundsInScreen(bounds);
-            return spinnerBounds.contains(bounds) && ShareEvidence.accountMatches(account,email.getText());
-        }
-        // Android may expose selected Spinner children as merged text or a content description.
-        java.util.ArrayDeque<AccessibilityNodeInfo> todo=new java.util.ArrayDeque<>(); todo.add(spinner);
-        for (int n=0;n<32 && !todo.isEmpty();n++) {
-            AccessibilityNodeInfo child=todo.removeFirst();
-            if (child.getWindowId()!=window || !CleanupService.PHOTOS.contentEquals(String.valueOf(child.getPackageName()))) continue;
-            for (CharSequence value:new CharSequence[]{child.getText(),child.getContentDescription()}) {
-                if (value==null) continue;
-                for (String piece:value.toString().split("[,;\\n\\r]+"))
-                    if (ShareEvidence.accountMatches(account,piece)) return true;
+    private static boolean id(AccessibilityNodeInfo n,String name) {
+        if (!owner(n)) return false;
+        String id=n.getViewIdResourceName();
+        return (CleanupService.PHOTOS+":id/"+name).equals(id) || (ORIGINAL_RES+":id/"+name).equals(id);
+    }
+    private static AccessibilityNodeInfo node(AccessibilityNodeInfo root,String name) {
+        for (String prefix:new String[]{CleanupService.PHOTOS,ORIGINAL_RES}) {
+            List<AccessibilityNodeInfo> matches=root.findAccessibilityNodeInfosByViewId(prefix+":id/"+name);
+            AccessibilityNodeInfo result=null;
+            for (AccessibilityNodeInfo n:matches) if (id(n,name) && root.getWindowId()==n.getWindowId() && n.isVisibleToUser()) {
+                if (result!=null) return null;
+                result=n;
             }
-            for (int i=0;i<child.getChildCount();i++) { AccessibilityNodeInfo c=child.getChild(i); if (c!=null) todo.add(c); }
+            if (result!=null) return result;
         }
-        return false;
+        return null;
     }
-    private void inspect(CleanupService service) {
-        AccessibilityNodeInfo root = service.getRootInActiveWindow();
-        if (root == null || root.getWindowId() != window || !CleanupService.PHOTOS.contentEquals(String.valueOf(root.getPackageName()))) {
-            waiting="The upload window could not be verified."; return;
+    private static CharSequence label(AccessibilityNodeInfo n) {
+        if (n==null) return "";
+        return n.getText()!=null && n.getText().length()>0 ? n.getText() : n.getContentDescription()==null ? "" : n.getContentDescription();
+    }
+    private boolean selectedEmail(AccessibilityNodeInfo spinner) {
+        // Traverse only the selected Spinner row. Its source text can be merged and its bounds can extend beyond the parent.
+        ArrayDeque<AccessibilityNodeInfo> stack=new ArrayDeque<>(); stack.add(spinner);
+        boolean match=false;
+        for (int i=0;i<64 && !stack.isEmpty();i++) {
+            AccessibilityNodeInfo n=stack.removeFirst();
+            if (!owner(n) || n.getWindowId()!=window) continue;
+            for (CharSequence value:new CharSequence[]{n.getText(),n.getContentDescription()}) {
+                if (value==null) continue;
+                for (String part:value.toString().split("[,;\\n\\r]+")) {
+                    if (ShareEvidence.accountMatches(account,part)) match=true;
+                    else if (android.util.Patterns.EMAIL_ADDRESS.matcher(part.trim()).matches()) return false;
+                }
+            }
+            for (int j=0;j<n.getChildCount();j++) { AccessibilityNodeInfo c=n.getChild(j); if (c!=null) stack.add(c); }
         }
-        AccessibilityNodeInfo spinner = node(root,"account_spinner"), count = node(root,"media_num_items"), button = node(root,"upload_button");
-        if (spinner==null) { waiting="The upload account selector was unavailable."; return; }
-        if (count==null || count.getText()==null) { waiting="Photos did not expose the selected file count."; return; }
-        if (button==null || button.getText()==null) { waiting="The Upload button was unavailable."; return; }
-        if (!selectedEmail(root,spinner)) { waiting="The selected account could not be matched to the saved email."; return; }
-        waiting="The verified Upload button did not become available.";
-        wrongCount = !CleanupService.sameMessage(count.getText().toString(),quantity);
-        if (wrongCount) {
-            accepted=0;
-            for (int n=1;n<batch.items.size();n++) {
-                if (CleanupService.sameMessage(count.getText().toString(),resources.getQuantityString(quantityId,n,n))) { accepted=n; break; }
+        return match;
+    }
+    private boolean isButton(AccessibilityNodeInfo n) {
+        return id(n,"upload_button") && n.getWindowId()==window &&
+            ShareEvidence.buttonMatches(label(n).toString(),upload,resources.getConfiguration().getLocales().get(0));
+    }
+    private void inspect(CleanupService service,boolean act) {
+        AccessibilityNodeInfo root=service.getRootInActiveWindow();
+        if (!owner(root)) return;
+        AccessibilityNodeInfo spinner=node(root,"account_spinner"), count=node(root,"media_num_items"), button=node(root,"upload_button");
+        if (spinner==null || count==null || button==null) return;
+        if (window!=root.getWindowId()) {
+            // A fast transition or service reconnection can omit the activity event. Require the full inspected form.
+            if (window>=0 || node(root,"cancel_button")==null || node(root,"media_size")==null) return;
+            window=root.getWindowId();
+        }
+        manualEligible=false;
+        if (!selectedEmail(spinner)) { waiting="Waiting for the saved account in ReVanced Photos."; return; }
+        String visible=label(count).toString();
+        if (!CleanupService.sameMessage(visible,quantity)) {
+            int accepted=0;
+            for (int n=1;n<batch.items.size();n++) if (CleanupService.sameMessage(visible,resources.getQuantityString(quantityId,n,n))) { accepted=n; break; }
+            long now=SystemClock.uptimeMillis();
+            if (accepted!=smaller) { smaller=accepted; countChangedAt=now; }
+            waiting="Waiting for Photos to finish loading the "+batch.items.size()+" selected files.";
+            // Never close the screen or submit a partial set. Cancel through the verified form only when it is
+            // stable, the Upload button is ready and the package accepts fewer items than we sent.
+            AccessibilityNodeInfo cancel=node(root,"cancel_button");
+            if (act && smaller>0 && now-countChangedAt>60000 && now-lastAction>5000 && button.isEnabled() &&
+                    !evidence.pressed() && cancel!=null && cancel.isEnabled() && cancel.isClickable()) {
+                lastAction=now; if (cancel.performAction(AccessibilityNodeInfo.ACTION_CLICK)) loadFailed=true;
             }
             return;
         }
-        if (
-            !ShareEvidence.buttonMatches(button.getText().toString(),upload,resources.getConfiguration().getLocales().get(0)) ||
-            !"android.widget.Button".contentEquals(String.valueOf(button.getClassName())) ||
-            !button.refresh() || !button.isClickable() || !button.isEnabled() || !button.isVisibleToUser()) return;
-        long time = SystemClock.uptimeMillis();
-        if (button.performAction(AccessibilityNodeInfo.ACTION_CLICK)) {
-            evidence.submit(time);
-            main.removeCallbacks(timeout);
+        smaller=0;
+        if (!isButton(button)) { waiting="Waiting for the verified Upload action in Photos."; return; }
+        checkedAt=SystemClock.uptimeMillis(); manualEligible=true;
+        if (!act || pendingGesture || !button.isEnabled() || !button.isVisibleToUser() || checkedAt-lastAction<1800) {
+            waiting="Waiting for Photos to enable Upload."; return;
         }
+        long time=checkedAt;
+        if (button.isClickable() && button.performAction(AccessibilityNodeInfo.ACTION_CLICK)) { submitted(time); return; }
+        // Some manufacturers expose a button but decline ACTION_CLICK. Tap only inside that freshly verified button.
+        android.graphics.Rect bounds=new android.graphics.Rect(),screen=new android.graphics.Rect();
+        button.getBoundsInScreen(bounds); root.getBoundsInScreen(screen);
+        if (!bounds.intersect(screen) || bounds.isEmpty() || !root.isVisibleToUser() || !ArchiveJob.unlocked(app)) return;
+        android.graphics.Path path=new android.graphics.Path(); path.moveTo(bounds.exactCenterX(),bounds.exactCenterY());
+        android.accessibilityservice.GestureDescription gesture=new android.accessibilityservice.GestureDescription.Builder()
+            .addStroke(new android.accessibilityservice.GestureDescription.StrokeDescription(path,0,70)).build();
+        lastAction=time; pendingGesture=true;
+        boolean dispatched=service.dispatchGesture(gesture,new android.accessibilityservice.AccessibilityService.GestureResultCallback() {
+            @Override public void onCompleted(android.accessibilityservice.GestureDescription g) {
+                pendingGesture=false;
+                // Only the button's TYPE_VIEW_CLICKED event attests a physical activation, not gesture delivery.
+            }
+            @Override public void onCancelled(android.accessibilityservice.GestureDescription g) { pendingGesture=false; }
+        },main);
+        if (!dispatched) pendingGesture=false;
     }
-
+    private void submitted(long at) {
+        evidence.submit(at); main.removeCallbacks(poll);
+        hint("Photos is uploading this batch. Waiting for its completion message.");
+    }
     static void returned(String token) {
-        ShareSession s = current;
-        if (s == null || !s.batch.token.equals(token) || s.returned) return;
-        s.returned = true;
-        s.evidence.returned(SystemClock.uptimeMillis());
-        main.removeCallbacks(s.timeout);
-        // Android may dispatch the toast after the result. Collect it before the next share is opened.
-        main.postDelayed(() -> { if (current == s) s.complete(s.loadFailed ? ShareEvidence.ERROR : s.evidence.outcome()); }, ShareEvidence.GRACE);
+        ShareSession s=current;
+        if (s==null || !s.batch.token.equals(token) || s.returned) return;
+        s.returned=true; s.returnedAt=SystemClock.uptimeMillis(); s.evidence.returned(s.returnedAt);
+        main.removeCallbacks(s.poll);
+        s.hint("Photos closed its upload screen. Waiting for the batch result.");
+        s.scheduleReceipt();
     }
-
+    private void scheduleReceipt() {
+        main.removeCallbacks(finishReceipt);
+        long remaining=returnedAt+ShareEvidence.GRACE-SystemClock.uptimeMillis();
+        long delay=(loadFailed || evidence.outcome()!=ShareEvidence.UNKNOWN) ? 900 : Math.max(0,remaining);
+        main.postDelayed(finishReceipt,delay);
+    }
+    private void finishReceipt() {
+        if (current==this && returned) complete(loadFailed ? ShareEvidence.ERROR : evidence.outcome());
+    }
     private void complete(int outcome) {
         if (closing) return;
-        closing = true; abandonScreen = null; main.removeCallbacks(timeout);
+        closing=true; main.removeCallbacks(poll); main.removeCallbacks(finishReceipt);
         MediaQueue.IO.execute(() -> {
-            MediaQueue db = MediaQueue.get(app);
-            if (outcome == ShareEvidence.ERROR) db.error(batch,System.currentTimeMillis());
-            boolean confirmed = outcome == ShareEvidence.SUCCESS && db.confirm(batch);
-            if (outcome == ShareEvidence.UNKNOWN) db.finish(batch.token,MediaQueue.REVIEW);
+            MediaQueue db=MediaQueue.get(app); SharedPreferences p=MediaQueue.prefs(app);
+            boolean confirmed=false;
+            if (outcome==ShareEvidence.ERROR) db.error(batch,System.currentTimeMillis());
+            else if (outcome==ShareEvidence.SUCCESS) confirmed=db.confirm(batch);
+            else db.finish(batch.token,MediaQueue.REVIEW);
+            revoke();
+            final boolean allRead=confirmed;
             main.post(() -> {
-                if (current == this) { current = null; CleanupService.observeShare(false); }
+                if (current==this) { current=null; CleanupService.observeShare(false); }
                 if (MediaQueue.running(app)) {
-                    android.content.SharedPreferences p=MediaQueue.prefs(app);
-                    if (confirmed) p.edit().putInt("batchSize",Math.min(p.getInt("batchCeiling",256),
-                        Math.max(p.getInt("batchSize",32),batch.items.size()*2))).putInt("uncertainBatches",0).apply();
-                    if (outcome==ShareEvidence.ERROR && batch.items.size()>1)
-                        p.edit().putInt("batchSize",Math.max(1,batch.items.size()/2)).apply();
-                    String note = confirmed ? "Photos reported completion of " + batch.items.size() + " files." :
-                        outcome == ShareEvidence.ERROR && (batch.items.size()>1 || batch.items.get(0).attempts<2) ? "Photos reported an error. A retry is queued." :
-                        outcome == ShareEvidence.ERROR ? "Three upload attempts failed. The original is held for review." :
-                        "No matching completion message. The original is held for review.";
-                    if (outcome==ShareEvidence.UNKNOWN || (outcome==ShareEvidence.SUCCESS && !confirmed)) {
+                    String note;
+                    if (allRead) {
+                        p.edit().putInt("uncertainBatches",0).putInt("batchSize",Math.min(p.getInt("batchCeiling",256),
+                            Math.max(p.getInt("batchSize",32),batch.items.size()*2))).apply();
+                        note="Photos reported completion of "+batch.items.size()+" files.";
+                    } else if (outcome==ShareEvidence.ERROR) {
+                        if (smaller>0) p.edit().putInt("batchCeiling",smaller).apply();
+                        if (batch.items.size()>1) p.edit().putInt("batchSize",Math.max(1,batch.items.size()/2)).apply();
+                        note=batch.items.size()==1 && batch.items.get(0).attempts>=2 ? "Three upload attempts failed. Original kept." : "Photos reported an error. A smaller batch or retry is queued.";
+                    } else {
                         int uncertain=p.getInt("uncertainBatches",0)+1;
-                        p.edit().putInt("uncertainBatches",uncertain).apply();
-                        if (uncertain>=2) {
-                            p.edit().putBoolean(MediaQueue.RUN,false).apply();
-                            note="Paused after two unconfirmed batches. Originals are on the device. Check Photos and retry held items.";
-                        }
+                        note=outcome==ShareEvidence.SUCCESS ? "Photos reported success, but some files were never opened. Originals kept." :
+                            evidence.reason();
+                        p.edit().putInt("uncertainBatches",uncertain).putString("lastUploadHold",note).apply();
+                        if (uncertain>=2) { p.edit().putBoolean(MediaQueue.RUN,false).apply(); note="Backup paused. "+note; }
                     }
                     p.edit().putString(MediaQueue.NOTE,note).apply();
                 }

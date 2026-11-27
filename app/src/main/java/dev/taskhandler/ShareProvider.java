@@ -28,7 +28,14 @@ public final class ShareProvider extends ContentProvider {
     }
     @Override public String getType(Uri uri) {
         long identity=Binder.clearCallingIdentity();
-        try { Uri source=source(uri); return source==null ? null : getContext().getContentResolver().getType(source); }
+        try {
+            Uri source=source(uri); if (source==null) return null;
+            String mime=getContext().getContentResolver().getType(source);
+            if (DeepScan.isMedia(mime)) return mime;
+            try (Cursor row=getContext().getContentResolver().query(source,new String[]{"_display_name"},null,null,null)) {
+                return row!=null && row.moveToFirst() ? DeepScan.type(getContext(),source,row.getString(0),mime) : mime;
+            }
+        }
         finally { Binder.restoreCallingIdentity(identity); }
     }
     @Override public Cursor query(Uri uri,String[] fields,String selection,String[] args,String order) {

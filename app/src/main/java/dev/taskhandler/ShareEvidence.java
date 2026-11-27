@@ -5,7 +5,7 @@ import java.util.Locale;
 /** Evidence from one explicit bulk share. All timestamps use uptime, as do accessibility events. */
 final class ShareEvidence {
     static final int UNKNOWN = 0, SUCCESS = 1, ERROR = 2;
-    static final long GRACE = 6000;
+    static final long GRACE = 120000;
     private long submitted = -1, messageAt = -1, returned = -1;
     private int message;
     private boolean ambiguous;
@@ -32,6 +32,11 @@ final class ShareEvidence {
         if (message == UNKNOWN) { message = result; messageAt = time; }
     }
 
+    String reason() {
+        if (ambiguous) return "Photos reported conflicting activity or results. Originals kept.";
+        if (!pressed()) return "The verified Upload action was not observed for this batch. Originals kept.";
+        return "Photos returned without a matching completion message within two minutes. Originals kept.";
+    }
     int outcome() {
         if (ambiguous || returned < 0 || messageAt < 0 || Math.abs(returned - messageAt) > GRACE) return UNKNOWN;
         return message;
