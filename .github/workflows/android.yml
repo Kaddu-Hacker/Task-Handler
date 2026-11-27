@@ -76,13 +76,23 @@ jobs:
         with:
           name: task-handler-${{ steps.signing.outputs.mode }}-${{ github.run_number }}
           path: build/${{ steps.signing.outputs.mode }}/task-handler.apk
-      - name: Publish signed release
-        if: steps.signing.outputs.mode == 'release'
+      - name: Publish APK to GitHub Releases
         env:
           GH_TOKEN: ${{ github.token }}
+          MODE: ${{ steps.signing.outputs.mode }}
+        shell: bash
         run: |
           set -euo pipefail
           tag="v1.$GITHUB_RUN_NUMBER"
+          title="Task Handler 1.$GITHUB_RUN_NUMBER"
+          notes="Android release built from $GITHUB_SHA."
+          flags=()
+          if [[ "$MODE" == preview ]]; then
+            tag="$tag-preview"
+            title="$title (preview)"
+            notes="Standalone preview built from $GITHUB_SHA. Each preview uses a temporary signing key. Production in-place updates require the release build."
+            flags=(--prerelease --latest=false)
+          fi
           if gh release view "$tag" >/dev/null 2>&1; then
             echo "Release $tag already exists."
             exit 0
@@ -92,8 +102,8 @@ jobs:
             echo "A newer commit is on main; skipping publication."
             exit 0
           fi
-          gh release create "$tag" build/release/task-handler.apk --target "$GITHUB_SHA" \
-            --title "Task Handler 1.$GITHUB_RUN_NUMBER" --notes "Android release built from $GITHUB_SHA."
+          gh release create "$tag" "build/$MODE/task-handler.apk" --target "$GITHUB_SHA" \
+            --title "$title" --notes "$notes" "${flags[@]}"
       - name: Remove temporary signing material
         if: always()
         run: rm -f "$RUNNER_TEMP/task-handler.p12" "$RUNNER_TEMP/task-handler.pass"
