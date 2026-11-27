@@ -99,11 +99,11 @@ public final class MainActivity extends Activity implements SharedPreferences.On
                 section(settings, "Check for updates", last, this::check);
             }
         } else {
-            section(settings, "Backup folders", "In Photos settings, enable Backup and Back up all device folders.", () ->
-                guide("Backup folders", "In the selected Photos app, tap your profile and confirm the backup account. Open Photos settings → Backup → Back up device folders. Turn on Back up all device folders."));
+            section(settings, "Set up backup", "Choose the account and device folders in ReVanced Photos.", () ->
+                openPhotosLink("backup", "Set up backup", "Open your profile → Photos settings → Backup. Check the backup account, then enable Back up all device folders."));
             divider(settings);
-            section(settings, "Local cleanup", "In the Photos profile menu, use Free up space on this device.", () ->
-                guide("Local cleanup", "Open the selected Photos app and tap your profile → Free up space on this device. Photos checks which local items are backed up before offering cleanup."));
+            section(settings, "Free up space", "Review and confirm cleanup of backed-up items in ReVanced Photos.", () ->
+                openPhotosLink("freeupspace", "Free up space", "Open your Photos profile → Free up space on this device to review eligible items."));
         }
         setContentView(scroll);
     }
@@ -214,9 +214,20 @@ public final class MainActivity extends Activity implements SharedPreferences.On
         }
     }
 
-    private void guide(String title, String body) {
-        new AlertDialog.Builder(this).setTitle(title).setMessage(body).setNegativeButton("Close", null)
-            .setPositiveButton("Open Photos", (d,w) -> openPhotos()).show();
+    private void openPhotosLink(String page, String title, String fallback) {
+        Uri link = Uri.parse("https://photos.google.com/link/").buildUpon().appendPath(page).build();
+        Intent target = new Intent(Intent.ACTION_VIEW, link)
+            .addCategory(Intent.CATEGORY_BROWSABLE).setPackage(PHOTOS);
+        try {
+            startActivity(target);
+        } catch (ActivityNotFoundException | SecurityException e) {
+            if (photos() == null) {
+                openPhotos();
+                return;
+            }
+            new AlertDialog.Builder(this).setTitle(title).setMessage(fallback).setNegativeButton("Close", null)
+                .setPositiveButton("Open Photos", (d,w) -> openPhotos()).show();
+        }
     }
     private void message(String title, String body) {
         new AlertDialog.Builder(this).setTitle(title).setMessage(body).setPositiveButton("Close", null).show();

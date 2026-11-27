@@ -4,9 +4,11 @@ Lightweight native Android companion for `app.revanced.android.photos`, with sig
 
 ## Backup and cleanup
 
-Open **Task Handler → Open Photos**. In that copy of Photos, confirm the backup account and turn on **Back up all device folders** in backup settings. The selected Photos app owns the upload and decides which files it supports. Android power settings, connectivity, quotas and the Photos app can delay or stop backups.
+Tap **Set up backup** in Task Handler. In ReVanced Photos, confirm the backup account, enable backup, and select **Back up all device folders**. The selected Photos app owns the upload and decides which files it supports. Android power settings, connectivity, quotas and the Photos app can delay or stop backups.
 
-Task Handler opens only the specified package. Its presence does not prove backup is enabled or a file has reached the cloud. Until a per-file completion interface is verified for the installed build, Task Handler does not delete media or request access to local photos. For cleanup, open the Photos profile menu and use **Free up space on this device**. The Photos app selects eligible backed-up items and may retain recent files.
+The supplied APK manifest identifies `app.revanced.android.photos` version `7.84.0.948508402` (version code `52052032`). It declares the browsable paths `/link/backup` and `/link/freeupspace` on `photos.google.com`. Task Handler sends each link specifically to that package. If a version cannot open the link, Task Handler shows the menu path.
+
+Tap **Free up space** to open the Photos cleanup flow and confirm removal there. Photos selects eligible backed-up items and may retain recent files. The APK declares backup services, but no documented third-party contract was found that confirms a completed upload for an individual local file and the active account. Task Handler never deletes user media. Unattended cleanup and locked-screen uploads have not been verified on the signed-in device.
 
 [Editable Android design](https://www.figma.com/design/FmKw5vnLQEDb3OyVWuJ6T2) · [Photos backup settings](https://support.google.com/photos/answer/6193313) · [Free up space](https://support.google.com/photos/answer/6128843)
 
