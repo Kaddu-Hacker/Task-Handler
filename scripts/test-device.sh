@@ -35,7 +35,7 @@ f=p/'java/dev/taskhandler/CleanupService.java'
 s,n=re.subn(r'(String SIGNER = ")[0-9a-f]{64}(")',lambda m:m[1]+sys.argv[2]+m[2],f.read_text())
 assert n==1
 s=s.replace('        ShareSession.event(this,event);',
-    '        if (event.getEventType()==32 || event.getEventType()==64) android.util.Log.i("BulkDeviceTest","event "+event.getEventType()+" "+event.getPackageName()+" "+event.getClassName()+" "+event.getWindowId());\n        ShareSession.event(this,event);')
+    '        if (event.getEventType()==32 || event.getEventType()==64) android.util.Log.i("BulkDeviceTest","event "+event.getEventType()+" "+event.getPackageName()+" "+event.getClassName()+" "+event.getWindowId()+" "+(event.getEventType()==64 ? event.getText().toString() : ""));\n        ShareSession.event(this,event);')
 f.write_text(s)
 f=p/'AndroidManifest.xml'
 f.write_text(f.read_text().replace('<application ', '<application android:debuggable="true" ').replace('</application>',

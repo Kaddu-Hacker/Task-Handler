@@ -83,8 +83,21 @@ public final class CleanupService extends AccessibilityService implements Shared
         Intent homeIntent = new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME);
         ResolveInfo app = getPackageManager().resolveActivity(homeIntent, PackageManager.MATCH_DEFAULT_ONLY);
         home = app != null && app.activityInfo != null && !"android".equals(app.activityInfo.packageName) ? app.activityInfo.packageName : "";
-        AccessibilityServiceInfo info = getServiceInfo();
-        info.packageNames = home.isEmpty() ? new String[]{PHOTOS} : new String[]{PHOTOS, home};
+        routeEvents(ShareSession.token()!=null);
+    }
+
+    static void observeShare(boolean active) {
+        if (connected!=null) connected.routeEvents(active);
+    }
+    private void routeEvents(boolean active) {
+        AccessibilityServiceInfo info=getServiceInfo();
+        java.util.ArrayList<String> packages=new java.util.ArrayList<>();
+        packages.add(PHOTOS);
+        if (!home.isEmpty()) packages.add(home);
+        // SystemUI emits modern text toasts on behalf of the originating app. Android filters
+        // the presenter process before it sends a Photos-attributed event to the service.
+        if (active) { packages.add("com.android.systemui"); packages.add("android"); }
+        info.packageNames=packages.toArray(new String[0]);
         setServiceInfo(info);
     }
 

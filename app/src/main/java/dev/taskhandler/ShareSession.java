@@ -49,6 +49,7 @@ final class ShareSession {
         if (session.quantity.isEmpty() || session.upload.isEmpty() || session.success.isEmpty() || session.error.isEmpty())
             throw new IllegalStateException("Photos upload resources unavailable");
         current = session;
+        CleanupService.observeShare(true);
         session.abandonScreen = cancelScreen;
         session.expires=SystemClock.uptimeMillis()+25000;
         main.postDelayed(session.timeout,350);
@@ -178,7 +179,7 @@ final class ShareSession {
             boolean confirmed = outcome == ShareEvidence.SUCCESS && db.confirm(batch);
             if (outcome == ShareEvidence.UNKNOWN) db.finish(batch.token,MediaQueue.REVIEW);
             main.post(() -> {
-                if (current == this) current = null;
+                if (current == this) { current = null; CleanupService.observeShare(false); }
                 if (MediaQueue.running(app)) {
                     android.content.SharedPreferences p=MediaQueue.prefs(app);
                     if (confirmed) p.edit().putInt("batchSize",Math.min(p.getInt("batchCeiling",256),
