@@ -36,8 +36,8 @@ s,n=re.subn(r'(String SIGNER = ")[0-9a-f]{64}(")',lambda m:m[1]+sys.argv[2]+m[2]
 assert n==1
 f.write_text(s)
 f=p/'AndroidManifest.xml'
-f.write_text(f.read_text().replace('<application ', '<application android:debuggable="true" ').replace('</manifest>',
-    '<instrumentation android:name="dev.taskhandler.QueueDeviceTest" android:targetPackage="dev.taskhandler.preview"/></manifest>'))
+f.write_text(f.read_text().replace('<application ', '<application android:debuggable="true" ').replace('</application>',
+    '<activity android:name="dev.taskhandler.QueueDeviceTest" android:exported="true"/></application>'))
 PY
 bash "$work/companion/scripts/build.sh" preview 1
 if [[ ${1:-} == --compile-only ]]; then exit 0; fi
@@ -51,15 +51,22 @@ adb shell pm grant "$app" android.permission.READ_MEDIA_IMAGES
 adb shell pm grant "$app" android.permission.READ_MEDIA_VIDEO
 adb shell pm grant "$app" android.permission.ACCESS_MEDIA_LOCATION
 adb shell appops set "$app" MANAGE_MEDIA allow
-adb shell settings put secure enabled_accessibility_services "$app/dev.taskhandler.CleanupService"
-adb shell settings put secure accessibility_enabled 1
 adb shell settings put global captive_portal_mode 0
 adb shell input keyevent KEYCODE_WAKEUP
 adb shell wm dismiss-keyguard
 adb shell am start -W -a dev.taskhandler.SEED -n app.revanced.android.photos/com.google.android.apps.photos.upload.intent.UploadContentActivity
-adb shell am instrument -w "$app/dev.taskhandler.QueueDeviceTest" | tee "$work/test.log"
+adb shell am start -W -n "$app/dev.taskhandler.QueueDeviceTest"
+adb shell appops set "$app" ACCESS_RESTRICTED_SETTINGS allow || true
+adb shell settings put secure enabled_accessibility_services "$app/dev.taskhandler.CleanupService"
+adb shell settings put secure accessibility_enabled 1
+for attempt in {1..115}; do
+    if adb shell run-as "$app" cat files/device-result.txt > "$work/test.log" 2>/dev/null; then break; fi
+    sleep 2
+done
+cat "$work/test.log"
 if ! grep -q 'Bulk device checks passed' "$work/test.log"; then
+    adb shell dumpsys accessibility | grep -iE 'enabledServices|bound services|crashedServices|dev.taskhandler' | head -35 || true
     adb shell dumpsys activity activities | grep -E 'mResumedActivity|topResumedActivity' | head || true
-    adb logcat -d -s AndroidRuntime:E SimulatedPhotos:E ActivityTaskManager:W ToastPresenter:W | tail -80
+    adb logcat -d -s AndroidRuntime:E SimulatedPhotos:E BulkDeviceTest:I ActivityTaskManager:W ToastPresenter:W | tail -90
     exit 1
 fi

@@ -54,14 +54,22 @@ public final class UploadContentActivity extends Activity {
         setContentView(layout);
     }
     private void seed() {
-        for (int i=0;i<8;i++) {
+        for (int i=0;i<10;i++) {
+            boolean video=i>=8;
             ContentValues values=new ContentValues();
-            values.put("_display_name","task-handler-old-"+i+".png"); values.put("mime_type","image/png");
-            values.put("datetaken",1325376000000L+i); values.put("relative_path","Pictures/TaskHandlerTest/"); values.put("is_pending",1);
-            Uri uri=getContentResolver().insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI,values);
+            values.put("_display_name","task-handler-old-"+i+(video ? ".mp4" : ".png")); values.put("mime_type",video ? "video/mp4" : "image/png");
+            values.put("datetaken",1325376000000L+i); values.put("relative_path",video ? "Movies/TaskHandlerTest/" : "Pictures/TaskHandlerTest/"); values.put("is_pending",1);
+            Uri uri=getContentResolver().insert(video ? MediaStore.Video.Media.EXTERNAL_CONTENT_URI : MediaStore.Images.Media.EXTERNAL_CONTENT_URI,values);
             try (OutputStream out=getContentResolver().openOutputStream(uri)) {
-                android.graphics.Bitmap b=android.graphics.Bitmap.createBitmap(2,2,android.graphics.Bitmap.Config.ARGB_8888);
-                b.eraseColor(0xff987602+i); b.compress(android.graphics.Bitmap.CompressFormat.PNG,100,out); b.recycle();
+                if (video) {
+                    try (InputStream clip=new android.util.Base64InputStream(getResources().openRawResource(R.raw.test_clip),android.util.Base64.DEFAULT)) {
+                        byte[] bytes=new byte[1024]; int n;
+                        while ((n=clip.read(bytes))!=-1) out.write(bytes,0,n);
+                    }
+                } else {
+                    android.graphics.Bitmap b=android.graphics.Bitmap.createBitmap(2,2,android.graphics.Bitmap.Config.ARGB_8888);
+                    b.eraseColor(0xff987602+i); b.compress(android.graphics.Bitmap.CompressFormat.PNG,100,out); b.recycle();
+                }
             } catch(IOException e) { throw new RuntimeException(e); }
             values.clear(); values.put("is_pending",0); getContentResolver().update(uri,values,null,null);
         }

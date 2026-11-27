@@ -9,17 +9,24 @@ import android.provider.MediaStore;
 import java.util.Arrays;
 
 /** Runs only inside the disposable integration APK, with an independently installed simulated receiver. */
-public final class QueueDeviceTest extends Instrumentation {
+public final class QueueDeviceTest extends Activity {
     private static final String EMAIL="backup@example.invalid";
     private void check(boolean ok,String reason) { if (!ok) throw new AssertionError(reason); }
-    @Override public void onCreate(Bundle args) { super.onCreate(args); start(); }
-    @Override public void onStart() {
-        Bundle result=new Bundle();
+    @Override public void onCreate(Bundle args) { super.onCreate(args); new Thread(this::verify).start(); }
+    private void result(String text) {
+        android.util.Log.i("BulkDeviceTest",text);
+        try (java.io.FileOutputStream f=openFileOutput("device-result.tmp",MODE_PRIVATE)) {
+            f.write(text.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        } catch(java.io.IOException e) { throw new IllegalStateException(e); }
+        new java.io.File(getFilesDir(),"device-result.tmp").renameTo(new java.io.File(getFilesDir(),"device-result.txt"));
+    }
+    private void verify() {
         try {
-            Context c=getTargetContext();
+            Context c=getApplicationContext();
             MediaQueue db=MediaQueue.get(c); db.scan(c,EMAIL);
-            int[] initial=db.counts(EMAIL); check(initial[0]==8,"expected 8 old photos, found "+Arrays.toString(initial));
-            db.scan(c,EMAIL); check(db.counts(EMAIL)[0]==8,"rescan duplicated media");
+            int[] initial=db.counts(EMAIL); check(initial[0]==10,"expected 8 old photos and 2 videos, found "+Arrays.toString(initial));
+            db.scan(c,EMAIL); check(db.counts(EMAIL)[0]==10,"rescan duplicated media");
+            db.getWritableDatabase().execSQL("UPDATE item SET available=0 WHERE kind='video'");
             long now=System.currentTimeMillis();
             MediaQueue.Batch b=db.reserve(EMAIL,now,32,c.getPackageName());
             check(b.items.size()==8 && Intent.ACTION_SEND_MULTIPLE.equals(b.share().getAction()),"must share a bulk set");
@@ -33,27 +40,32 @@ public final class QueueDeviceTest extends Instrumentation {
             b=db.reserve(EMAIL,now+6000,32,c.getPackageName());
             check(b.items.size()==4,"retry did not split the batch"); db.finish(b.token,MediaQueue.QUEUED);
             db.getWritableDatabase().execSQL("UPDATE item SET due=0,cap=256 WHERE account=?",new Object[]{EMAIL});
+            db.scan(c,EMAIL);
             MediaQueue.prefs(c).edit().putBoolean(MediaQueue.RUN,true).putBoolean(MediaQueue.AFTER,true)
                 .putBoolean(MediaQueue.PENDING,true).putString(MediaQueue.ACCOUNT,EMAIL).commit();
             check(MediaStore.canManageMedia(c),"media management access is missing");
             long end=SystemClock.elapsedRealtime()+180000;
-            while (!CleanupService.available() && SystemClock.elapsedRealtime()<end) SystemClock.sleep(300);
+            long serviceDeadline=SystemClock.elapsedRealtime()+30000;
+            while (!CleanupService.available() && SystemClock.elapsedRealtime()<serviceDeadline) SystemClock.sleep(300);
             check(CleanupService.available(),"accessibility service unavailable");
             c.startActivity(new Intent(c,ArchiveActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
             int[] state=db.counts(EMAIL);
-            while (state[4]<8 && state[3]+state[5]==0 && SystemClock.elapsedRealtime()<end) {
+            while (state[4]<10 && state[3]+state[5]==0 && SystemClock.elapsedRealtime()<end) {
                 SystemClock.sleep(400); state=db.counts(EMAIL);
             }
             String note=MediaQueue.prefs(c).getString(MediaQueue.NOTE,"");
-            check(state[4]==8,"queue outcome "+Arrays.toString(state)+" — "+note);
+            check(state[4]==10,"queue outcome "+Arrays.toString(state)+" — "+note);
             Bundle args=new Bundle(); args.putInt(MediaStore.QUERY_ARG_MATCH_TRASHED,MediaStore.MATCH_ONLY);
             try (Cursor rows=c.getContentResolver().query(MediaStore.Images.Media.EXTERNAL_CONTENT_URI,new String[]{"_display_name"},args,null)) {
-                check(rows!=null && rows.getCount()==8,"system Trash must contain the 8 files");
+                check(rows!=null && rows.getCount()==8,"system Trash must contain 8 photos");
             }
-            result.putString("stream","Bulk device checks passed: historical scan, bulk error, split retry, targeted read grants, completion and Android Trash.");
-            finish(Activity.RESULT_OK,result);
+            try (Cursor rows=c.getContentResolver().query(MediaStore.Video.Media.EXTERNAL_CONTENT_URI,new String[]{"_display_name"},args,null)) {
+                check(rows!=null && rows.getCount()==2,"system Trash must contain 2 videos");
+            }
+            result("Bulk device checks passed: historical scan, bulk error, split retry, targeted read grants, completion and Android Trash.");
+
         } catch(Throwable t) {
-            result.putString("stream",android.util.Log.getStackTraceString(t)); finish(Activity.RESULT_CANCELED,result);
+            result(android.util.Log.getStackTraceString(t));
         }
     }
 }

@@ -20,7 +20,7 @@ public final class CleanupService extends AccessibilityService implements Shared
     private static final String SIGNER = "5d87c9bdc8e368dcf80971f33455db4c2e7dd754e1f288f1162c04b2a4811708";
     private static final long DAY = TimeUnit.DAYS.toMillis(1), HOME_DELAY = 8000L;
     private static final String NEXT = "next", ENABLED = "enabled";
-    private static CleanupService connected;
+    private static volatile CleanupService connected;
     private final Handler handler = new Handler(Looper.getMainLooper());
     private SharedPreferences state;
     private String home = "";
