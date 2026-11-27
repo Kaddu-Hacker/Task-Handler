@@ -8,6 +8,9 @@ public final class ShareEvidenceTest {
         check(ShareEvidence.accountMatches("archive@example.invalid","ARCHIVE@example.invalid"),"saved account");
         check(!ShareEvidence.accountMatches("archive@example.invalid","other@example.invalid"),"different account");
         check(!ShareEvidence.accountMatches("",""),"missing account");
+        check(ShareEvidence.buttonMatches("UPLOAD","Upload",java.util.Locale.ENGLISH),"Android all-caps button");
+        check(ShareEvidence.buttonMatches("Upload","Upload",java.util.Locale.ENGLISH),"standard upload button");
+        check(!ShareEvidence.buttonMatches("RETRY UPLOAD","Upload",java.util.Locale.ENGLISH),"different action");
         ShareEvidence s=new ShareEvidence();
         message(s,TARGET,TOAST,"Upload complete",1); s.submit(5); s.returned(30);
         message(s,"com.google.android.apps.photos",TOAST,"Upload complete",25);

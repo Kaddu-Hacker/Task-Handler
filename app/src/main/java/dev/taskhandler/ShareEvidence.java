@@ -14,6 +14,10 @@ final class ShareEvidence {
         return selected != null && !expected.trim().isEmpty() &&
             expected.trim().toLowerCase(Locale.ROOT).equals(selected.toString().trim().toLowerCase(Locale.ROOT));
     }
+    static boolean buttonMatches(String visible,String resource,Locale locale) {
+        return !resource.isEmpty() && (CleanupService.sameMessage(visible,resource) ||
+            CleanupService.sameMessage(visible,resource.toUpperCase(locale)));
+    }
     boolean pressed() { return submitted >= 0; }
     void submit(long time) { if (!pressed()) submitted = time; }
     void invalidate() { ambiguous = true; }

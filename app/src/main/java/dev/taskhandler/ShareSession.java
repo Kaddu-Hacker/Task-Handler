@@ -149,7 +149,7 @@ final class ShareSession {
             return;
         }
         if (
-            !CleanupService.sameMessage(button.getText().toString(),upload) ||
+            !ShareEvidence.buttonMatches(button.getText().toString(),upload,resources.getConfiguration().getLocales().get(0)) ||
             !"android.widget.Button".contentEquals(String.valueOf(button.getClassName())) ||
             !button.refresh() || !button.isClickable() || !button.isEnabled() || !button.isVisibleToUser()) return;
         long time = SystemClock.uptimeMillis();
