@@ -101,7 +101,7 @@ public final class MainActivity extends Activity implements SharedPreferences.On
                 section(settings, "Check for updates", last, this::check);
             }
         } else {
-            section(settings, "Set up backup", "Choose the account and device folders in ReVanced Photos.", () ->
+            section(settings, "Photos background backup", "Choose device folders for backup while the screen is locked.", () ->
                 openPhotosLink("backup", "Set up backup", "Open your profile → Photos settings → Backup. Check the backup account, then enable Back up all device folders."));
             divider(settings);
             section(settings, "Free up space", "Review and confirm cleanup of backed-up items in ReVanced Photos.", () ->
@@ -109,7 +109,12 @@ public final class MainActivity extends Activity implements SharedPreferences.On
             divider(settings);
             String cleanup = !CleanupService.optedIn(this) ? "Off · Set up daily cleanup of backed-up items." :
                 cleanupAccess() ? CleanupService.status(this) : "Setup incomplete · Enable the batch cleanup service in Android settings.";
-            section(settings, "Automatic cleanup", cleanup, this::cleanupSettings);
+            section(settings, "Daily Photos cleanup", cleanup, this::cleanupSettings);
+            if (Build.VERSION.SDK_INT >= 31) {
+                divider(settings);
+                section(settings, "Photos cleanup permission", "Manage Android’s cleanup approval for the ReVanced copy.", () ->
+                    ArchiveActivity.manageMedia(this,PHOTOS));
+            }
         }
         setContentView(scroll);
     }
@@ -119,8 +124,10 @@ public final class MainActivity extends Activity implements SharedPreferences.On
         add(hero, label("BACKUP APP", 12, MINT, true), 0);
         add(hero, label(present ? "ReVanced Photos" : "Photos unavailable", 29, WHITE, true), 16);
         add(hero, label(PHOTOS, 15, 0xffd6e5dd, false), 8);
-        add(hero, button(present ? "Open Photos" : "Check installation", MINT, PINE, this::openPhotos), 26);
+        add(hero, button(present ? "Back up existing files" : "Check installation", MINT, PINE, present ? this::openArchive : this::openPhotos), 26);
     }
+
+    private void openArchive() { startActivity(new Intent(this,ArchiveActivity.class)); }
 
     private void updateHero(LinearLayout hero) {
         boolean connected = prefs.contains("access");
@@ -245,12 +252,12 @@ public final class MainActivity extends Activity implements SharedPreferences.On
             prompt.setMessage(CleanupService.status(this) + "\n\nA daily check opens Photos when the phone is unlocked and at Home. Run now starts a check immediately.")
                 .setPositiveButton("Run now", (dialog, which) -> CleanupService.runNow(this));
         } else {
-            prompt.setMessage("Once a day, Task Handler can open ReVanced Photos after your phone is unlocked and at Home. It reads the cleanup screen and presses Free up space when Photos says the batch is backed up. This removes local copies without asking you about each file. Android may show its own permission prompt.\n\nEnable Task Handler batch cleanup in Android Accessibility settings. You can turn it off here at any time.")
+            prompt.setMessage("Once a day, Task Handler can open ReVanced Photos after your phone is unlocked and at Home. It reads the cleanup screen and presses Free up space when Photos says the batch is backed up. This removes local copies without asking you about each file. Android may show its own permission prompt.\n\nEnable Task Handler photo automation in Android Accessibility settings. You can turn it off here at any time.")
                 .setPositiveButton(enabled ? "Open settings" : "Enable", (dialog, which) -> {
                     CleanupService.enable(this, true);
                     if (!access) {
                         try { startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)); }
-                        catch (ActivityNotFoundException e) { message("Accessibility settings", "Open Android Settings → Accessibility → Task Handler batch cleanup."); }
+                        catch (ActivityNotFoundException e) { message("Accessibility settings", "Open Android Settings → Accessibility → Task Handler photo automation."); }
                     }
                 });
         }

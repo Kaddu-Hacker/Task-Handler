@@ -33,8 +33,9 @@ find "$src/java" "$work/gen" -name '*.java' > "$work/sources"
 java -m jdk.compiler/com.sun.tools.javac.Main -encoding UTF-8 -source 8 -target 8 -Xlint:-options -classpath "$platform" -d "$work/classes" @"$work/sources"
 mkdir -p "$work/tests"
 java -m jdk.compiler/com.sun.tools.javac.Main -encoding UTF-8 -classpath "$platform:$work/classes" \
-    -d "$work/tests" tests/CleanupEvidenceTest.java
+    -d "$work/tests" tests/CleanupEvidenceTest.java tests/ShareEvidenceTest.java
 java -cp "$work/tests:$work/classes:$platform" dev.taskhandler.CleanupEvidenceTest
+java -cp "$work/tests:$work/classes:$platform" dev.taskhandler.ShareEvidenceTest
 (cd "$work/classes" && zip -q -r ../classes.jar .)
 "$bt/d8" --lib "$platform" --min-api 28 --output "$work/dex" "$work/classes.jar"
 (cd "$work/dex" && zip -q -0 ../base.apk classes.dex)

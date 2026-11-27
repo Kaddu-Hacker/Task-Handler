@@ -2,24 +2,21 @@
 
 Lightweight native Android companion for `app.revanced.android.photos`, with signed updates from this private repository. Android 9 or later. No third-party runtime libraries.
 
-## Backup and cleanup
+## Back up the device in bulk
 
-Tap **Set up backup** in Task Handler. In ReVanced Photos, confirm the backup account, enable backup, and select **Back up all device folders**. The selected Photos app owns the upload and decides which files it supports. Android power settings, connectivity, quotas and the Photos app can delay or stop backups.
+Open **Back up existing files**. Save the email shown in the ReVanced Photos upload screen, allow media access, and enable **Task Handler photo automation** in Android Accessibility settings. **Start backup** inventories photos and videos on mounted shared-storage volumes regardless of when Task Handler was installed. The queue starts with the oldest files. **Included folders** can add local folders outside the media index. On Android 14 and later, selected-photo access limits the scan to the accessible selection.
 
-The supplied APK manifest identifies `app.revanced.android.photos` version `7.84.0.948508402` (version code `52052032`). It declares the browsable paths `/link/backup` and `/link/freeupspace` on `photos.google.com`. Task Handler sends each link specifically to that package. If a version cannot open the link, Task Handler shows the menu path.
+Task Handler sends read-only URI grants directly to the upload activity in `app.revanced.android.photos`, version `7.84.0.948508402` (52052032), signed by the certificate from the supplied APK. The original Google Photos package is never a destination. The selected email and the localized **file count** must match the saved destination and submitted batch before automation presses **Upload**. The receiver chooses how to render its avatar.
 
-For a single file, open its **Details** in ReVanced Photos and look for **Backed up**. The app-wide progress bar does not identify individual completed uploads. No documented third-party per-file receipt was found for this build.
+The first batch can contain 32 files of the same media type. Successful batches can grow to 256 within the serialized Android intent budget. If Photos rejects a batch, the queue backs off and tries smaller groups. An isolated file with three explicit failures is held for review. These are sender limits. Photos does not publish a fixed item maximum in this share screen.
 
-To let Photos clean up eligible local copies in batches:
+A completion requires the package-scoped **Upload complete** message for the active share, the return of its activity, and a recorded read grant opened by Photos for every file. In the inspected build, the upload task iterates the accepted URI list, collects the uploaded media keys internally, and signals success on finishing that loop. The companion sees the batch response. It cannot retrieve those internal media keys or query the cloud library. Missing messages, unread members, interruptions and conflicting outcomes leave local copies in place.
 
-1. Tap **Automatic cleanup → Enable** in Task Handler. In Android Accessibility settings, enable **Task Handler batch cleanup**. If Android does not allow the service on your device, the manual **Free up space** button remains available.
-2. Once a day when the device is unlocked and on the home screen, the service can open the selected Photos app's cleanup page. **Run now** starts a check from Task Handler. **Turn off** cancels future attempts.
-3. Task Handler checks the supplied Photos signing certificate and version code, the foreground cleanup activity, the visible localized backup assurance, and the exact enabled cleanup button in the same window. Photos chooses the files and performs the cleanup. A changed layout, an unrecognized message, or a missing control leaves media alone. The service does not take screenshots, act on system prompts, or directly read or delete user media.
-4. The app distinguishes a submitted cleanup request from a completion reported by Photos. Photos may retain recent items. If Android requires a storage permission or system confirmation, complete that prompt on the phone.
+With **Move confirmed local files to Trash automatically** enabled, **Cleanup permission** opens Android's media-management settings for Task Handler. On Android 12 and later, this access supports moving confirmed batches to the system Trash without approval per file. Before requesting Trash, the app checks the item's identity, size, modification metadata and, for MediaStore items, generation. The sender requests original media bytes. When Android supplies a redacted copy, the local original stays in review. Android completes the trash request. Trash is recoverable until the device expires or empties it. Unavailable or changed sources and documents without a corresponding Android media URI are held. The separate **Photos cleanup permission** applies to the optional **Daily Photos cleanup** action.
 
-Photos owns background uploads. Task Handler waits for an unlocked screen for UI-based cleanup. Android and the device manufacturer can defer work, including release checks. Cleanup has been checked against the published UI resources in the supplied APK. End-to-end testing with your signed-in phone is still required.
+A persisted Android job revisits the media index about every six hours. **Scan again** includes new items immediately. When pending work exists, the accessibility service can resume from an unlocked Home screen. ReVanced Photos controls transfers already in progress. Starting another share or cleanup requires an unlocked interactive screen. **Photos background backup** opens the selected app's own backup settings for device folders. Android may defer scheduled work.
 
-[Editable Android design](https://www.figma.com/design/FmKw5vnLQEDb3OyVWuJ6T2) · [Photos backup settings](https://support.google.com/photos/answer/6193313) · [Free up space](https://support.google.com/photos/answer/6128843)
+[Editable Android design](https://www.figma.com/design/FmKw5vnLQEDb3OyVWuJ6T2?node-id=8-22) · [Android media-management access](https://developer.android.com/training/data-storage/shared/media#media-management-permission)
 
 ## Configure signed releases once
 

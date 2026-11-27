@@ -1,0 +1,31 @@
+package dev.taskhandler;
+
+public final class ShareEvidenceTest {
+    static final String TARGET = "app.revanced.android.photos", TOAST = "android.widget.Toast";
+    static void check(boolean condition,String note) { if (!condition) throw new AssertionError(note); }
+    static void message(ShareEvidence s,String pkg,String type,String text,long t) { s.toast(pkg,type,text,"Upload complete","Error, could not upload media",t); }
+    public static void main(String[] args) {
+        check(ShareEvidence.accountMatches("archive@example.invalid","ARCHIVE@example.invalid"),"saved account");
+        check(!ShareEvidence.accountMatches("archive@example.invalid","other@example.invalid"),"different account");
+        check(!ShareEvidence.accountMatches("",""),"missing account");
+        check(ShareEvidence.buttonMatches("UPLOAD","Upload",java.util.Locale.ENGLISH),"Android all-caps button");
+        check(ShareEvidence.buttonMatches("Upload","Upload",java.util.Locale.ENGLISH),"standard upload button");
+        check(!ShareEvidence.buttonMatches("RETRY UPLOAD","Upload",java.util.Locale.ENGLISH),"different action");
+        ShareEvidence s=new ShareEvidence();
+        message(s,TARGET,TOAST,"Upload complete",1); s.submit(5); s.returned(30);
+        message(s,"com.google.android.apps.photos",TOAST,"Upload complete",25);
+        message(s,TARGET,"android.widget.ProgressBar","Upload complete",25);
+        message(s,TARGET,TOAST,"100%",25);
+        check(s.outcome()==0,"unrelated, stale and progress events must keep files");
+        message(s,TARGET,TOAST,"Upload complete",35); check(s.outcome()==1,"completion after return");
+        message(s,TARGET,TOAST,"Error, could not upload media",36); check(s.outcome()==0,"conflicting messages");
+        s=new ShareEvidence(); s.submit(9); message(s,TARGET,TOAST,"Error, could not upload media",30);
+        check(s.outcome()==0,"failure without returning");
+        s.returned(34); check(s.outcome()==2,"explicit failure is retryable");
+        s=new ShareEvidence(); s.submit(3); message(s,TARGET,TOAST,"Upload complete",30); s.returned(30000);
+        check(s.outcome()==0,"unrelated later return");
+        s=new ShareEvidence(); s.submit(4); message(s,TARGET,TOAST,"Upload complete",50); s.invalidate(); s.returned(60);
+        check(s.outcome()==0,"replacement window or interrupted service");
+        System.out.println("Bulk share evidence checks passed.");
+    }
+}
