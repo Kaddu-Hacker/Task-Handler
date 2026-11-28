@@ -47,6 +47,7 @@ emulator_flag=$(adb shell getprop ro.boot.qemu | tr -d '\r')
 legacy_flag=$(adb shell getprop ro.kernel.qemu | tr -d '\r')
 [[ "$emulator_flag" == 1 || "$legacy_flag" == 1 ]]
 adb install "$work/signed.apk"
+adb shell pm grant app.revanced.android.photos android.permission.POST_NOTIFICATIONS
 adb install "$work/companion/build/preview/task-handler.apk"
 app=dev.taskhandler.preview
 adb shell pm grant "$app" android.permission.READ_MEDIA_IMAGES

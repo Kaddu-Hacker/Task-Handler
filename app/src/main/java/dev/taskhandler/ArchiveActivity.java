@@ -28,7 +28,7 @@ public final class ArchiveActivity extends Activity {
     private TextView status, counts, accountText, cleanupText, accessText, deepText, foldersText;
     private Button primary;
     private ProgressBar scanBar;
-    private TextView scanDetail,coverageText,receiptText;
+    private TextView scanDetail,coverageText,receiptText,notificationText;
     private final Runnable renderProgress=new Runnable() {
         @Override public void run() {
             if (!visible) return;
@@ -118,6 +118,7 @@ public final class ArchiveActivity extends Activity {
         deepText=row(settings,"Priority folders",this::pickFolder);
         coverageText=row(settings,"Device coverage",this::storageAccess);
         accountText=row(settings,"Upload account",() -> account(false));
+        notificationText=row(settings,"Photos completion messages",this::photosNotifications);
         accessText=row(settings,"Media access",this::requestMedia);
         foldersText=row(settings,"Manage priority folders",this::folders);
         cleanupText=row(settings,"Cleanup permission",() -> manageMedia(this,getPackageName()));
@@ -140,6 +141,8 @@ public final class ArchiveActivity extends Activity {
                 .format(new java.util.Date(prefs.getLong("receiptTime",0)));
             receiptText.setText("Last upload result  ·  "+when+"\n"+prefs.getString("receiptSummary",""));
         }
+        notificationText.setText(photosMessagesAllowed() ? "Notification settings for ReVanced Photos." :
+            "Notifications are disabled for ReVanced Photos. Android can suppress its upload result after the screen closes.");
         primary.setText(run ? "Pause backup" : "Start backup");
         status.setText(scanning ? "Scanning device…" : prefs.getString(MediaQueue.NOTE,"Ready to scan"));
         accountText.setText(account.isEmpty() ? "Set the email shown in ReVanced Photos." : account);
@@ -199,6 +202,17 @@ public final class ArchiveActivity extends Activity {
         }
         requestMedia();
     }
+    private boolean photosMessagesAllowed() {
+        return Build.VERSION.SDK_INT<33 || getPackageManager().checkPermission(android.Manifest.permission.POST_NOTIFICATIONS,
+            CleanupService.PHOTOS)==android.content.pm.PackageManager.PERMISSION_GRANTED;
+    }
+    private void photosNotifications() {
+        try {
+            startActivity(new Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE,CleanupService.PHOTOS));
+        } catch (ActivityNotFoundException | SecurityException unavailable) {
+            info("Photos notifications","Open Android Settings → Apps → ReVanced Photos → Notifications.");
+        }
+    }
     private void requestMedia() { requestPermissions(MediaQueue.permissions(),PERMS); }
     private void setup() {
         if (!wantsStart || !visible) return;
@@ -224,6 +238,14 @@ public final class ArchiveActivity extends Activity {
                 .setMessage("Android granted access to a selection of photos or videos. Choose full photo and video access to include your older library. Your selected folders are scanned separately.")
                 .setPositiveButton("Choose media access",(d,w) -> requestMedia()).setNegativeButton("Keep current access",(d,w) -> later(350))
                 .setOnCancelListener(d -> wantsStart=false).show(); return;
+        }
+        if (!photosMessagesAllowed() && !prefs.getBoolean("explainedPhotosMessages",false)) {
+            prefs.edit().putBoolean("explainedPhotosMessages",true).apply();
+            new AlertDialog.Builder(this).setTitle("Receive the upload result")
+                .setMessage("Allow notifications for ReVanced Photos so Android can show its completion message after the upload screen closes. Missing results keep the originals on your device.")
+                .setPositiveButton("Open Photos settings",(d,w) -> photosNotifications())
+                .setNegativeButton("Continue",(d,w) -> later(350)).setOnCancelListener(d -> wantsStart=false).show();
+            return;
         }
         if (!CleanupService.available()) {
             if (serviceRequested) { wantsStart=false; note("Enable Task Handler photo automation in Accessibility, then start backup."); return; }

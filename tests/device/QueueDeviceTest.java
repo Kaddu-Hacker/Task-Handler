@@ -118,6 +118,7 @@ public final class QueueDeviceTest extends Activity {
                 MediaQueue.Item item=new MediaQueue.Item(row);
                 check(MediaQueue.unchanged(c,item) && MediaQueue.trashUri(c,item)==null,"raw media fingerprint and Trash boundary");
             }
+            check(MediaQueue.prefs(c).contains("receiptTime") && MediaQueue.prefs(c).getString("receiptAccount","").equals(EMAIL),"last upload result is missing");
             result("Bulk device checks passed: 24 nested levels, hidden album, old extensionless media, delayed Upload button, automated gesture, user click, late receipt, split retry and Android Trash.");
 
         } catch(Throwable t) {
