@@ -12,11 +12,12 @@ final class DeepScan {
     static final class Coverage {
         final ScanProgress progress=new ScanProgress();
         int volumes, directories, extra, unavailable;
+        final java.util.ArrayList<String> roots=new java.util.ArrayList<>();
         long oldest;
     }
     static boolean excluded(String name) {
         String n=name.toLowerCase(Locale.ROOT);
-        return n.equals(".nomedia") || n.equals(".thumbnails") || n.equals(".trash") || n.equals(".recyclebin") ||
+        return n.equals(".nomedia") || n.equals(".trash") || n.equals(".recyclebin") ||
             n.equals(".trashed") || n.startsWith(".trashed-") || n.startsWith(".pending-") || n.equals("lost.dir");
     }
     static String typeFromName(String name) {
@@ -56,26 +57,30 @@ final class DeepScan {
         // This read is limited to the header of an ambiguous item in the user-selected folder.
         try (InputStream source=c.getContentResolver().openInputStream(document)) {
             if (source==null) return null;
-            byte[] bytes=new byte[32]; int n=0,read;
-            while (n<bytes.length && (read=source.read(bytes,n,bytes.length-n))>0) n+=read;
-            if (n<8) return null;
-            if ((bytes[0]&255)==255 && (bytes[1]&255)==216 && (bytes[2]&255)==255) return "image/jpeg";
-            String tag=new String(bytes,0,n,java.nio.charset.StandardCharsets.ISO_8859_1);
-            if (tag.startsWith("\u0089PNG\r\n\u001a\n")) return "image/png";
-            if (tag.startsWith("GIF87a") || tag.startsWith("GIF89a")) return "image/gif";
-            if (n>=12 && tag.startsWith("RIFF")) {
-                if (tag.startsWith("WEBP",8)) return "image/webp";
-                if (tag.startsWith("AVI ",8)) return "video/x-msvideo";
-            }
-            if (n>=12 && tag.startsWith("ftyp",4)) {
-                String brand=tag.substring(8,12);
-                if (brand.startsWith("hei") || brand.equals("mif1") || brand.equals("msf1")) return "image/heif";
-                if (brand.equals("avif") || brand.equals("avis")) return "image/avif";
-                if (brand.equals("qt  ")) return "video/quicktime";
-                if (brand.startsWith("3g")) return "video/3gpp";
-                if (brand.matches("isom|iso[2-9]|mp4[12]|avc1|M4V |MSNV")) return "video/mp4";
-            }
+            return header(source);
         } catch (IOException | SecurityException inaccessible) { return null; }
+    }
+    static String header(InputStream source) throws IOException {
+        byte[] bytes=new byte[32]; int n=0,read;
+        while (n<bytes.length && (read=source.read(bytes,n,bytes.length-n))>0) n+=read;
+        if (n<8) return null;
+        if ((bytes[0]&255)==255 && (bytes[1]&255)==216 && (bytes[2]&255)==255) return "image/jpeg";
+        String tag=new String(bytes,0,n,java.nio.charset.StandardCharsets.ISO_8859_1);
+        if (tag.startsWith("\u0089PNG\r\n\u001a\n")) return "image/png";
+        if (tag.startsWith("GIF87a") || tag.startsWith("GIF89a")) return "image/gif";
+        if (n>=12 && tag.startsWith("RIFF")) {
+            if (tag.startsWith("WEBP",8)) return "image/webp";
+            if (tag.startsWith("AVI ",8)) return "video/x-msvideo";
+        }
+        if (n>=12 && tag.startsWith("ftyp",4)) {
+            String brand=tag.substring(8,12);
+            if (brand.startsWith("hei") || brand.equals("mif1") || brand.equals("msf1")) return "image/heif";
+            if (brand.equals("avif") || brand.equals("avis")) return "image/avif";
+            if (brand.equals("qt  ")) return "video/quicktime";
+            if (brand.startsWith("3g")) return "video/3gpp";
+            if (brand.matches("isom|iso[2-9]|mp4[12]|avc1|M4V |MSNV")) return "video/mp4";
+        }
         return null;
     }
+
 }

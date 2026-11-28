@@ -42,6 +42,7 @@ public final class ArchiveJob extends JobService {
                         prefs.edit().putLong(MediaQueue.SCANNED,System.currentTimeMillis())
                             .putBoolean(MediaQueue.PENDING,counts[MediaQueue.QUEUED]+counts[MediaQueue.REPORTED]>0)
                             .putInt("scanVolumes",report.volumes).putInt("scanFolders",report.directories)
+                            .putString("sharedCoverage",android.text.TextUtils.join("\n",report.roots))
                             .putInt("scanExtra",report.extra).putInt("unreadableFolders",report.unavailable).putLong("oldestMedia",report.oldest)
                             .putString(MediaQueue.NOTE,"Device scan finished.").apply();
                     }

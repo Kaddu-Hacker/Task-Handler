@@ -30,7 +30,10 @@ public final class ShareProvider extends ContentProvider {
         long identity=Binder.clearCallingIdentity();
         try {
             Uri source=source(uri); if (source==null) return null;
-            if (SharedMedia.SCHEME.equals(source.getScheme())) return DeepScan.typeFromName(source.getLastPathSegment());
+            if (SharedMedia.SCHEME.equals(source.getScheme())) {
+                java.io.File f=SharedMedia.resolve(getContext(),source);
+                try { return f==null ? null : SharedMedia.type(f); } catch (java.io.IOException unavailable) { return null; }
+            }
             String mime=getContext().getContentResolver().getType(source);
             if (DeepScan.isMedia(mime)) return mime;
             try (Cursor row=getContext().getContentResolver().query(source,new String[]{"_display_name"},null,null,null)) {
@@ -54,7 +57,9 @@ public final class ShareProvider extends ContentProvider {
                 for (String field:projection) {
                     if ("_display_name".equals(field)) row.add(file.getName());
                     else if ("_size".equals(field)) row.add(file.length());
-                    else if ("mime_type".equals(field)) row.add(DeepScan.typeFromName(file.getName()));
+                    else if ("mime_type".equals(field)) {
+                        try { row.add(SharedMedia.type(file)); } catch (java.io.IOException unavailable) { row.add(null); }
+                    }
                     else row.add(null);
                 }
                 return cursor;
