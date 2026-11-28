@@ -1,4 +1,4 @@
 <resources>
     <string name="cleanup_service_label">Task Handler photo automation</string>
-    <string name="cleanup_service_description">When device backup is on, Task Handler shares batches of local files in ReVanced Photos, checks the selected account and accepted file count, presses Upload and reads the completion or error message. It can resume at Home after unlock. Optional daily cleanup uses the verified Free up space screen in ReVanced Photos. You can pause automation in Task Handler.</string>
+    <string name="cleanup_service_description">When device backup is on, Task Handler shares batches of local files in ReVanced Photos, checks the selected account and accepted file count, presses Upload and reads the completion or error message. It can resume at Home after unlock. Optional daily cleanup uses the verified Free up space screen in ReVanced Photos. With visual Upload detection enabled on Android 14 and later, it can inspect the button row in the verified Photos window. Images stay in memory and are discarded after each check.</string>
 </resources>

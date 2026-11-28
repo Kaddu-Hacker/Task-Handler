@@ -45,9 +45,36 @@ public final class QueueDeviceTest extends Activity {
             for (int i=0;i<n.getChildCount();i++) { android.view.accessibility.AccessibilityNodeInfo child=n.getChild(i); if(child!=null) todo.add(child); }
         }
     }
+    private void checkButtonReader() throws Exception {
+        android.content.res.Resources resources=getPackageManager().getResourcesForApplication("app.revanced.android.photos");
+        int image=resources.getIdentifier("upload_buttons","raw","app.revanced.android.photos");
+        try (java.io.InputStream input=new android.util.Base64InputStream(resources.openRawResource(image),android.util.Base64.DEFAULT)) {
+            android.graphics.Bitmap row=android.graphics.BitmapFactory.decodeStream(input);
+            android.graphics.Point hit=VisualButton.locate(row,new android.graphics.Rect(191,9,313,57),"Upload","Cancel",java.util.Locale.ENGLISH);
+            check(hit!=null && hit.x>318 && hit.x<444,"button-only screenshot from device: "+hit);
+            row.recycle();
+        }
+        android.graphics.Bitmap b=android.graphics.Bitmap.createBitmap(380,60,android.graphics.Bitmap.Config.ARGB_8888);
+        for (String candidate:new String[]{"Upload","Delete"}) {
+            android.graphics.Canvas canvas=new android.graphics.Canvas(b); canvas.drawColor(-1);
+            android.graphics.Paint p=new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
+            p.setTextSize(23); p.setTextAlign(android.graphics.Paint.Align.CENTER);
+            for (int i=0;i<2;i++) {
+                int x=60+145*i; p.setColor(0xff435a92); canvas.drawRoundRect(x,2,x+132,58,28,28,p);
+                p.setColor(-1);canvas.drawText(i==0?"Cancel":candidate,x+66,38,p);
+            }
+            android.graphics.Point result=VisualButton.locate(b,new android.graphics.Rect(60,2,192,58),
+                "Upload","Cancel",java.util.Locale.ENGLISH);
+            check(candidate.equals("Upload") ? result!=null && result.x>205 && result.x<337 : result==null,
+                "visual button identity: "+candidate+" "+result);
+        }
+        b.recycle();
+    }
     private void verify() {
         try {
             Context c=getApplicationContext();
+            checkButtonReader();
+            MediaQueue.prefs(c).edit().putBoolean("visualUpload",true).commit();
             MediaQueue db=MediaQueue.get(c); db.scan(c,EMAIL);
             int[] initial=db.counts(EMAIL); check(initial[0]==10,"expected 8 old photos and 2 videos, found "+Arrays.toString(initial));
             db.scan(c,EMAIL); check(db.counts(EMAIL)[0]==10,"rescan duplicated media");
@@ -110,10 +137,10 @@ public final class QueueDeviceTest extends Activity {
             java.io.File archive=new java.io.File(android.os.Environment.getExternalStorageDirectory(),"Download/.fixture-old-camera");
             check(archive.mkdirs(),"create isolated media fixture");
             java.io.File ignored=new java.io.File(archive,".nomedia"); check(ignored.createNewFile(),"no-media marker");
-            java.io.File photo=new java.io.File(archive,"old-camera.jpg");
-            try (java.io.OutputStream out=new java.io.FileOutputStream(photo)) { out.write(new byte[]{-1,-40,-1,-39}); }
+            java.io.File photo=new java.io.File(archive,"old-camera");
+            try (java.io.OutputStream out=new java.io.FileOutputStream(photo)) { out.write(new byte[]{-1,-40,-1,-32,0,16,74,70,73,70,0,0}); }
             db.scan(c,"shared-test");
-            try (Cursor row=db.getReadableDatabase().rawQuery("SELECT uri,kind,fingerprint,attempts,rowid FROM item WHERE account=? AND uri LIKE 'shared-media:%' AND location LIKE '%/.fixture-old-camera/old-camera.jpg'",new String[]{"shared-test"})) {
+            try (Cursor row=db.getReadableDatabase().rawQuery("SELECT uri,kind,fingerprint,attempts,rowid FROM item WHERE account=? AND uri LIKE 'shared-media:%' AND location LIKE '%/.fixture-old-camera/old-camera'",new String[]{"shared-test"})) {
                 check(row.moveToFirst(),"automatic discovery outside priority folders and gallery");
                 MediaQueue.Item item=new MediaQueue.Item(row);
                 check(MediaQueue.unchanged(c,item) && MediaQueue.trashUri(c,item)==null,"raw media fingerprint and Trash boundary");

@@ -60,6 +60,32 @@ public final class UploadContentActivity extends Activity {
             }
         }; button.setText(R.string.photos_uploadtoalbum_upload); layout.addView(button);
         Button cancel=new Button(this); cancel.setText(android.R.string.cancel); layout.addView(cancel);
+        boolean visual=!getPreferences(0).getBoolean("visual",false);
+        if (visual) {
+            layout.removeView(button); layout.removeView(cancel);
+            LinearLayout actions=new LinearLayout(this); layout.addView(actions);
+            actions.setGravity(android.view.Gravity.END);
+            cancel.setAllCaps(false); cancel.setPadding(0,0,0,0);
+            android.graphics.drawable.GradientDrawable bg=new android.graphics.drawable.GradientDrawable();
+            bg.setColor(0xff435a92); bg.setCornerRadius(25); cancel.setBackground(bg); cancel.setTextColor(-1);
+            actions.addView(cancel,140,56);
+            View pixels=new View(this) {
+                final android.graphics.Paint p=new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
+                @Override protected void onDraw(android.graphics.Canvas c) {
+                    p.setColor(0xff435a92); c.drawRoundRect(0,0,getWidth(),getHeight(),25,25,p);
+                    p.setColor(-1); p.setTextSize(23); p.setTextAlign(android.graphics.Paint.Align.CENTER);
+                    c.drawText("Upload",getWidth()/2f,getHeight()/2f-(p.ascent()+p.descent())/2,p);
+                }
+            };
+            LinearLayout.LayoutParams pad=new LinearLayout.LayoutParams(140,56); pad.leftMargin=8;
+            actions.addView(pixels,pad);
+            pixels.setOnClickListener(v -> {
+                getPreferences(0).edit().putBoolean("visual",true).commit();
+                layout.removeAllViews(); TextView progress=new TextView(this);
+                progress.setText(R.string.photos_uploadtoalbum_progress_title); layout.addView(progress);
+                new android.os.Handler(getMainLooper()).postDelayed(button::performClick,1700);
+            });
+        }
         button.setOnClickListener(v -> {
             button.setEnabled(false);
             if (early) { startForegroundService(new Intent(this,TransferService.class)); getPreferences(0).edit().putBoolean("early",true).commit(); finish(); }

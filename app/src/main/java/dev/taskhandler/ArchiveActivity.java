@@ -28,6 +28,7 @@ public final class ArchiveActivity extends Activity {
     private TextView status, counts, accountText, cleanupText, accessText, deepText, foldersText;
     private Button primary;
     private ProgressBar scanBar;
+    private Button resetTracking;
     private TextView scanDetail,coverageText,receiptText,notificationText;
     private final Runnable renderProgress=new Runnable() {
         @Override public void run() {
@@ -118,6 +119,12 @@ public final class ArchiveActivity extends Activity {
         deepText=row(settings,"Priority folders",this::pickFolder);
         coverageText=row(settings,"Device coverage",this::storageAccess);
         accountText=row(settings,"Upload account",() -> account(false));
+        if (Build.VERSION.SDK_INT>=34) {
+            CheckBox visual=new CheckBox(this); visual.setText("Read the visible Upload button on this device");
+            visual.setChecked(prefs.getBoolean("visualUpload",false));
+            visual.setOnCheckedChangeListener((b,v) -> prefs.edit().putBoolean("visualUpload",v).apply());
+            add(settings,visual,6);
+        }
         notificationText=row(settings,"Photos completion messages",this::photosNotifications);
         accessText=row(settings,"Media access",this::requestMedia);
         foldersText=row(settings,"Manage priority folders",this::folders);
@@ -126,6 +133,14 @@ public final class ArchiveActivity extends Activity {
         cleanup.setChecked(prefs.getBoolean(MediaQueue.AFTER,true)); add(settings,cleanup,9);
         cleanup.setOnCheckedChangeListener((b,v) -> { prefs.edit().putBoolean(MediaQueue.AFTER,v).apply(); refresh(); later(300); });
         add(page,button("Scan again",MINT,PINE,() -> { if (MediaQueue.running(this)) scan(); else { wantsStart=true; setup(); } }),15);
+        resetTracking=button("Review unresolved upload tracking",PAPER,PINE,() -> {
+            if (MediaQueue.running(this) || ShareSession.token()!=null) { info("Upload results","Pause backup and wait for the current transfer to finish first."); return; }
+            new AlertDialog.Builder(this).setTitle("Have all previous Photos uploads finished?")
+                .setMessage("A previous batch had no attributable result. After you verify all prior transfers have ended in ReVanced Photos, new batches can use its completion pop-up again. Previously held originals stay on your phone.")
+                .setPositiveButton("Previous transfers finished",(d,w) -> { ShareSession.resetFence(this); refresh(); })
+                .setNegativeButton("Keep protection",null).show();
+        });
+        add(page,resetTracking,5);
         add(page,button("Retry held items",PAPER,PINE,this::retry),5);
         add(page,label("Made By Kaddu@Anshu",13,0xff52637b,true),26);
         setContentView(scroll);
@@ -134,6 +149,7 @@ public final class ArchiveActivity extends Activity {
         if (isDestroyed()) return;
         boolean run=MediaQueue.running(this);
         String account=MediaQueue.account(this);
+        resetTracking.setVisibility(ShareSession.fenced(this) ? View.VISIBLE : View.GONE);
         boolean hasReceipt=account.equals(prefs.getString("receiptAccount",null)) && prefs.contains("receiptTime");
         receiptText.setVisibility(hasReceipt ? View.VISIBLE : View.GONE);
         if (hasReceipt) {
@@ -155,7 +171,8 @@ public final class ArchiveActivity extends Activity {
             Build.VERSION.SDK_INT>=30 ? "Android media library. Tap for all shared folders." : "Android media library and selected folders";
         long oldest=prefs.getLong("oldestMedia",0);
         int failed=prefs.getInt("unreadableFolders",0);
-        coverageText.setText(scope+(prefs.contains(MediaQueue.SCANNED) ? "\n"+
+        String roots=prefs.getString("sharedCoverage","");
+        coverageText.setText(scope+(roots.isEmpty()?"":"\n"+roots)+(prefs.contains(MediaQueue.SCANNED) ? "\n"+
             prefs.getInt("scanVolumes",0)+" media volumes · "+prefs.getInt("scanFolders",0)+" folders visited · "+
             prefs.getInt("scanExtra",0)+" additional files"+
             (oldest>0 ? "\nOldest file: "+android.text.format.DateFormat.getDateFormat(this).format(oldest) : "")+
@@ -238,6 +255,14 @@ public final class ArchiveActivity extends Activity {
                 .setMessage("Android granted access to a selection of photos or videos. Choose full photo and video access to include your older library. Your selected folders are scanned separately.")
                 .setPositiveButton("Choose media access",(d,w) -> requestMedia()).setNegativeButton("Keep current access",(d,w) -> later(350))
                 .setOnCancelListener(d -> wantsStart=false).show(); return;
+        }
+        if (Build.VERSION.SDK_INT>=34 && !prefs.getBoolean("askedVisualUpload",false) && !prefs.getBoolean("visualUpload",false)) {
+            prefs.edit().putBoolean("askedVisualUpload",true).apply();
+            new AlertDialog.Builder(this).setTitle("Find Upload when its control is hidden")
+                .setMessage("Task Handler can inspect the button row in the ReVanced Photos window after verifying the upload account and file count. Screen images are discarded on this device.")
+                .setPositiveButton("Enable visual detection",(d,w) -> { prefs.edit().putBoolean("visualUpload",true).apply(); draw(); refresh(); later(350); })
+                .setNegativeButton("Use accessibility only",(d,w) -> later(350)).setOnCancelListener(d -> wantsStart=false).show();
+            return;
         }
         if (!photosMessagesAllowed() && !prefs.getBoolean("explainedPhotosMessages",false)) {
             prefs.edit().putBoolean("explainedPhotosMessages",true).apply();
