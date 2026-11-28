@@ -125,8 +125,11 @@ final class ShareSession {
             }
             return;
         }
-        if (s.returned && type==AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED && SCREEN.contentEquals(String.valueOf(e.getClassName()))) {
-            s.evidence.invalidate(); return;
+        if (s.returned && type==AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED && e.getWindowId()!=s.window &&
+                e.getEventTime()>=s.returnedAt && SCREEN.contentEquals(String.valueOf(e.getClassName()))) {
+            AccessibilityNodeInfo active=service.getRootInActiveWindow();
+            if (owner(active) && active.getWindowId()==e.getWindowId()) s.evidence.invalidate();
+            return;
         }
         if (s.returned || !MediaQueue.running(service) || !ArchiveJob.unlocked(service)) return;
         if (type==AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED && SCREEN.contentEquals(String.valueOf(e.getClassName()))) {
