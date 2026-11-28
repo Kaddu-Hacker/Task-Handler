@@ -3,7 +3,7 @@ package dev.taskhandler;
 public final class ShareEvidenceTest {
     static final String TARGET = "app.revanced.android.photos", TOAST = "android.widget.Toast";
     static void check(boolean condition,String note) { if (!condition) throw new AssertionError(note); }
-    static void message(ShareEvidence s,String pkg,String type,String text,long t) { s.toast(pkg,type,text,"Upload complete","Error, could not upload media",t,true); }
+    static void message(ShareEvidence s,String pkg,String type,String text,long t) { s.record(ShareEvidence.classify(text,"Upload complete","Error, could not upload media"),t,ShareEvidence.textToast(pkg,type,false,false)); }
     public static void main(String[] args) {
         check(ShareEvidence.accountMatches("archive@example.invalid","ARCHIVE@example.invalid"),"saved account");
         check(!ShareEvidence.accountMatches("archive@example.invalid","other@example.invalid"),"different account");
@@ -14,6 +14,14 @@ public final class ShareEvidenceTest {
         check(!ShareEvidence.buttonMatches("RETRY UPLOAD","Upload",java.util.Locale.ENGLISH),"different action");
         check(ShareEvidence.fileCount("१२ फ़ाइलें")==12,"per-app language in the verified file-count field");
         check(ShareEvidence.fileCount("3 / 12")==-1 && ShareEvidence.fileCount("100%")==-1,"progress must not match selected file count");
+        for (String message:new String[]{"UPLOAD COMPLETE!","Upload Successful","Upload  successful.","\u2068Upload complete\u2069"})
+            check(ShareEvidence.classify(message,"Terminé","Échec")==ShareEvidence.SUCCESS,"success wording "+message);
+        for (String message:new String[]{"Upload not complete","Upload successful for 3 of 9","Upload complete?","100%","Tap Upload","uploading"})
+            check(ShareEvidence.classify(message,"Terminé","Échec")==ShareEvidence.UNKNOWN,"ambiguous wording "+message);
+        check(ShareEvidence.classify("Échec","Terminé","Échec")==ShareEvidence.ERROR,"localized failure");
+        check(ShareEvidence.textToast(TARGET,"android.widget.TextView",true,false),"OEM text toast with a generic view");
+        check(!ShareEvidence.textToast(TARGET,TOAST,true,true),"notification payload must not authorize deletion");
+        check(!ShareEvidence.textToast("com.android.systemui",TOAST,true,false),"unattributed system popup");
         ShareEvidence s=new ShareEvidence();
         message(s,TARGET,TOAST,"Upload complete",1); s.submit(5); s.returned(30);
         message(s,"com.google.android.apps.photos",TOAST,"Upload complete",25);
@@ -35,9 +43,9 @@ public final class ShareEvidenceTest {
         check(s.outcome()==0,"toast with no attributable click");
         s.submit(100); check(s.outcome()==1,"out-of-order delivery of verified click and toast");
         s=new ShareEvidence(); s.submit(12); s.returned(36);
-        s.toast(TARGET,"android.widget.Toast$TN","Upload complete","Upload complete","Error",35,false);
+        s.record(ShareEvidence.SUCCESS,35,false);
         check(s.outcome()==0,"an unbound receipt after an unresolved batch must keep originals");
-        s.message("Upload complete","Upload complete","Error",35);
+        s.record(ShareEvidence.SUCCESS,35,true);
         check(s.outcome()==1,"a receipt on the verified current upload window remains usable");
         System.out.println("Bulk share evidence checks passed.");
     }

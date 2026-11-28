@@ -16,7 +16,7 @@ final class ReleaseClient {
         Rejected(String msg) { super(msg); }
     }
 
-    private static HttpsURLConnection connect(URL url, String token, String accept) throws IOException {
+    private static HttpsURLConnection connect(URL url, String accept) throws IOException {
         HttpsURLConnection c = (HttpsURLConnection) url.openConnection();
         c.setInstanceFollowRedirects(false);
         c.setUseCaches(false);
@@ -24,21 +24,19 @@ final class ReleaseClient {
         c.setReadTimeout(30000);
         c.setRequestProperty("Accept", accept);
         c.setRequestProperty("User-Agent", "Task-Handler-Android");
-        if (token != null) {
-            c.setRequestProperty("Authorization", "Bearer " + token);
+        if ("api.github.com".equals(url.getHost()))
             c.setRequestProperty("X-GitHub-Api-Version", "2022-11-28");
-        }
         return c;
     }
 
     private static void success(int status) throws IOException {
-        if (status == 401 || status == 403) throw new Rejected("Check the token’s Contents read access and GitHub rate limit.");
-        if (status == 404) throw new Rejected("No published release is visible. Check repository access.");
+        if (status == 401 || status == 403) throw new Rejected("GitHub limited the release check. Try again later.");
+        if (status == 404) throw new Rejected("No public release is visible. Private releases can be opened in GitHub.");
         if (status != 200) throw new IOException("GitHub returned HTTP " + status + ".");
     }
 
-    static Release latest(String token) throws Exception {
-        HttpsURLConnection c = connect(new URL(API + "latest"), token, "application/vnd.github+json");
+    static Release latest() throws Exception {
+        HttpsURLConnection c = connect(new URL(API + "latest"), "application/vnd.github+json");
         try {
             success(c.getResponseCode());
             ByteArrayOutputStream body = new ByteArrayOutputStream();
@@ -51,9 +49,9 @@ final class ReleaseClient {
         return new File(context.getFilesDir(), "update-" + version + ".apk");
     }
 
-    static void download(Context context, String token, Release release) throws Exception {
+    static void download(Context context, Release release) throws Exception {
         File tmp = File.createTempFile("release-", ".partial", context.getCacheDir());
-        HttpsURLConnection c = connect(new URL(API + "assets/" + release.asset), token, "application/octet-stream");
+        HttpsURLConnection c = connect(new URL("https://github.com/Kaddu-Hacker/Task-Handler/releases/download/v1."+release.version+"/task-handler.apk"), "application/octet-stream");
         try {
             for (int n = 0; n < 4; n++) {
                 int status = c.getResponseCode();
@@ -64,7 +62,7 @@ final class ReleaseClient {
                     !(host.equals("github.com") || host.endsWith(".githubusercontent.com") || host.endsWith(".github.com")))
                     throw new Rejected("Unexpected release download host.");
                 c.disconnect();
-                c = connect(next, null, "application/octet-stream");
+                c = connect(next, "application/octet-stream");
             }
             success(c.getResponseCode());
             MessageDigest hash = MessageDigest.getInstance("SHA-256");

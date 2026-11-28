@@ -22,7 +22,8 @@ final class ShareSession {
     private final Runnable poll=this::poll;
     private final Runnable finishReceipt=this::finishReceipt;
     private final long started=SystemClock.uptimeMillis();
-    private int window=-1,visualAttempts;
+    private int window=-1,popupWindow=-1,visualAttempts;
+    private boolean inspectionQueued;
     private static final String FENCE="unresolvedPhotosReceipt", IN_FLIGHT="pendingPhotosSubmission";
     static boolean fenced(Context c) { return MediaQueue.prefs(c).getBoolean(FENCE,false); }
     static void resetFence(Context c) { MediaQueue.prefs(c).edit().remove(FENCE).remove(IN_FLIGHT).apply(); }
@@ -96,7 +97,7 @@ final class ShareSession {
                     AccessibilityNodeInfo root=service.getRootInActiveWindow();
                     observeResult(root);
                     if (!clickSeen && !progressSeen && !retried && owner(root) && root.getWindowId()==window &&
-                            SystemClock.uptimeMillis()-lastAction>4000 && exact(root,title,false)!=null) {
+                            SystemClock.uptimeMillis()-lastAction>=1100 && exact(root,title,false)!=null) {
                         // A framework can acknowledge ACTION_CLICK while leaving the enabled form untouched.
                         // Revalidate the entire form before making one additional attempt.
                         inspect(service,true);
@@ -105,36 +106,45 @@ final class ShareSession {
             }
             if (!evidence.pressed() && SystemClock.uptimeMillis()-started>4000) hint(waiting);
         }
-        main.postDelayed(poll,evidence.pressed()?850:450);
+        long age=SystemClock.uptimeMillis()-started;
+        schedulePoll(evidence.pressed() ? 300 : age<5000 ? 120 : 280);
+    }
+    private void schedulePoll(long delay) {
+        main.removeCallbacks(poll);
+        if (!closing && !returned) main.postDelayed(poll,delay);
     }
     static void event(CleanupService service,AccessibilityEvent e) {
         ShareSession s=current;
         if (s==null || s.closing || e.getEventTime()<s.started || !CleanupService.PHOTOS.contentEquals(String.valueOf(e.getPackageName()))) return;
         int type=e.getEventType();
-        if (type==AccessibilityEvent.TYPE_NOTIFICATION_STATE_CHANGED || type==AccessibilityEvent.TYPE_ANNOUNCEMENT || ShareEvidence.toastClass(String.valueOf(e.getClassName()))) {
-            boolean toast=e.getParcelableData()==null && (ShareEvidence.toastClass(String.valueOf(e.getClassName())) ||
-                (type==AccessibilityEvent.TYPE_NOTIFICATION_STATE_CHANGED && e.getWindowId()<0));
-            if (!toast) {
-                // Only an announcement from this Photos window can report a visible result.
-                if (type==AccessibilityEvent.TYPE_ANNOUNCEMENT && s.evidence.pressed() && !s.returned &&
-                        e.getWindowId()==s.window && owner(e.getSource()))
-                    for (CharSequence word:e.getText()) if (word!=null) s.windowMessage(word.toString(),e.getEventTime());
-                return;
-            }
-            List<CharSequence> parts=new ArrayList<>(e.getText());
-            if (e.getContentDescription()!=null) parts.add(e.getContentDescription());
+        boolean notification=type==AccessibilityEvent.TYPE_NOTIFICATION_STATE_CHANGED;
+        // OEM text toasts can carry a real window ID and a generic view class.
+        // Android Notification payloads are handled by the OS and are not share receipts.
+        boolean toast=ShareEvidence.textToast(String.valueOf(e.getPackageName()),String.valueOf(e.getClassName()),
+            notification,e.getParcelableData()!=null);
+        if (notification && !toast) return;
+        boolean announcement=type==AccessibilityEvent.TYPE_ANNOUNCEMENT;
+        boolean change=type==AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED || type==AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED ||
+            type==AccessibilityEvent.TYPE_VIEW_TEXT_CHANGED;
+        if (s.evidence.pressed() && !s.returned && type==AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED && e.getWindowId()!=s.window) {
+            String kind=String.valueOf(e.getClassName());
+            s.popupWindow=(kind.contains("PopupWindow") || kind.endsWith("Dialog")) && owner(e.getSource()) ? e.getWindowId() : -1;
+        }
+        if (toast || announcement || change) {
             AccessibilityNodeInfo source=e.getSource();
-            if (owner(source)) parts.add(label(source));
-            for (CharSequence part:parts) if (part!=null) {
-                if (!s.evidence.pressed() && CleanupService.sameMessage(part.toString(),s.loadError)) s.loadFailed=true;
-                if (CleanupService.sameMessage(part.toString(),s.success) || CleanupService.sameMessage(part.toString(),s.error)) {
-                    s.receivedToast=true; s.receivedError|=CleanupService.sameMessage(part.toString(),s.error);
-                    s.unboundResult=true;
-                    s.evidence.toast(CleanupService.PHOTOS,"android.widget.Toast",part.toString(),s.success,s.error,e.getEventTime(),!fenced(service));
+            boolean bound=!toast && s.formChecked && s.window>=0 && e.getWindowId()==s.window &&
+                (source==null || owner(source) && source.getWindowId()==s.window);
+            // Copy event payloads now. A snackbar may disappear before the next accessibility tree query.
+            boolean popup=owner(source) && ((s.popupWindow>=0 && e.getWindowId()==s.popupWindow) || transientLabel(source));
+            if (toast || bound || (announcement || popup) && s.formChecked && s.evidence.pressed() && owner(source)) {
+                for (CharSequence part:e.getText()) s.resultPart(part,e.getEventTime(),bound);
+                s.resultPart(e.getContentDescription(),e.getEventTime(),bound);
+                if (owner(source)) {
+                    s.resultPart(source.getText(),e.getEventTime(),bound);
+                    s.resultPart(source.getContentDescription(),e.getEventTime(),bound);
                 }
             }
-            if (s.returned) s.scheduleReceipt();
-            return;
+            if (toast || announcement) return;
         }
         if (type==AccessibilityEvent.TYPE_VIEW_CLICKED) {
             // A person can tap before the first scheduled poll or while ACTION_CLICK is pending.
@@ -161,11 +171,25 @@ final class ShareSession {
                         s.exact(root,s.cancelLabel,true)!=null) s.evidence.invalidate();
             }
         }
-        if (!s.evidence.pressed()) s.observeProgress(service.getRootInActiveWindow());
-        if (s.evidence.pressed()) s.observeResult(service.getRootInActiveWindow()); else s.inspect(service,true);
+        if (s.evidence.pressed()) s.observeResult(service.getRootInActiveWindow());
+        else if (!s.inspectionQueued) {
+            s.inspectionQueued=true;
+            main.post(() -> {
+                s.inspectionQueued=false;
+                if (s!=current || s.closing || s.returned || s.evidence.pressed() || !MediaQueue.running(service) || !ArchiveJob.unlocked(service)) return;
+                s.inspect(service,true);
+                if (!s.evidence.pressed()) s.observeProgress(service.getRootInActiveWindow());
+            });
+        }
     }
     private static boolean owner(AccessibilityNodeInfo n) {
         return n!=null && CleanupService.PHOTOS.contentEquals(String.valueOf(n.getPackageName()));
+    }
+    private static boolean transientLabel(AccessibilityNodeInfo node) {
+        String viewId=node.getViewIdResourceName();
+        String type=String.valueOf(node.getClassName());
+        return type.contains("Snackbar") || ShareEvidence.toastClass(type) ||
+            (viewId!=null && (viewId.endsWith(":id/snackbar_text") || viewId.endsWith(":id/toast_text")));
     }
     private static boolean id(AccessibilityNodeInfo n,String name) {
         if (!owner(n)) return false;
@@ -213,15 +237,32 @@ final class ShareSession {
             progressSeen=true; activation="Photos upload dialog"; submitted(SystemClock.uptimeMillis());
         }
     }
-    private void windowMessage(String value,long time) {
-        if (CleanupService.sameMessage(value,success)) windowSuccess=true;
-        evidence.message(value,success,error,time);
+    private void resultPart(CharSequence part,long time,boolean bound) {
+        if (part==null) return;
+        String value=part.toString();
+        if (!evidence.pressed() && CleanupService.sameMessage(value,loadError) && !fenced(app)) loadFailed=true;
+        int result=ShareEvidence.classify(value,success,error);
+        if (result==ShareEvidence.UNKNOWN) return;
+        if (bound) windowSuccess|=result==ShareEvidence.SUCCESS;
+        else { receivedToast=true; unboundResult=true; }
+        receivedError|=result==ShareEvidence.ERROR;
+        boolean attributable=bound || !fenced(app);
+        evidence.record(result,time,attributable);
+        if (returned && attributable) scheduleReceipt();
     }
     private void observeResult(AccessibilityNodeInfo root) {
         if (!owner(root)) return;
-        if (root.getWindowId()==window) {
-            if (exact(root,success,false)!=null) windowMessage(success,SystemClock.uptimeMillis());
-            if (exact(root,error,false)!=null) windowMessage(error,SystemClock.uptimeMillis());
+        boolean bound=root.getWindowId()==window;
+        // Check visible labels in the upload form or a separate Photos popup. Do not search the library behind it.
+        if (bound || popupWindow>=0 && root.getWindowId()==popupWindow) {
+            for (String term:new LinkedHashSet<>(Arrays.asList(success,error,"Upload"))) {
+                if (term.isEmpty()) continue;
+                for (AccessibilityNodeInfo n:root.findAccessibilityNodeInfosByText(term)) {
+                    if (!owner(n) || !n.isVisibleToUser() || n.getWindowId()!=root.getWindowId()) continue;
+                    resultPart(n.getText(),SystemClock.uptimeMillis(),bound);
+                    resultPart(n.getContentDescription(),SystemClock.uptimeMillis(),bound);
+                }
+            }
         }
         if (exact(root,progressTitle,false)!=null) {
             progressSeen=true; hint("Photos is uploading. Waiting for the result.");
@@ -261,15 +302,16 @@ final class ShareSession {
         return uploadLabel(e.getContentDescription());
     }
     private boolean accountOnForm(AccessibilityNodeInfo root,AccessibilityNodeInfo spinner,boolean full) {
-        AccessibilityNodeInfo email=node(root,"account_email");
         if (spinner!=null && selectedEmail(spinner)) return true;
-        return full && selectedEmail(root) && (email==null || selectedEmail(email));
+        if (!full || !selectedEmail(root)) return false;
+        AccessibilityNodeInfo email=node(root,"account_email");
+        return email==null || selectedEmail(email);
     }
     private void visual(CleanupService service,AccessibilityNodeInfo root,AccessibilityNodeInfo cancel) {
         if (Build.VERSION.SDK_INT<34 || !MediaQueue.prefs(app).getBoolean("visualUpload",false) || !formChecked ||
                 cancel==null || readingPixels || pendingGesture || evidence.pressed() || visualAttempts>=2) return;
         long now=SystemClock.uptimeMillis();
-        if (now-visualAt<1500 || now-visualGestureAt<5000) return;
+        if ((visualAt!=0 && now-visualAt<600) || (visualGestureAt!=0 && now-visualGestureAt<1500)) return;
         android.graphics.Rect anchor=new android.graphics.Rect(),bounds=new android.graphics.Rect();
         cancel.getBoundsInScreen(anchor);
         android.view.accessibility.AccessibilityWindowInfo w=root.getWindow();
@@ -299,8 +341,10 @@ final class ShareSession {
         AccessibilityNodeInfo root=service.getRootInActiveWindow();
         if (!owner(root)) { waiting="Waiting for ReVanced Photos to own the active window."; return; }
         AccessibilityNodeInfo spinner=node(root,"account_spinner"), count=node(root,"media_num_items"), button=node(root,"upload_button");
-        AccessibilityNodeInfo cancel=node(root,"cancel_button");
-        if (cancel==null) cancel=exact(root,cancelLabel,true);
+        boolean nativeForm=window==root.getWindowId() && count!=null && isButton(button) &&
+            ShareEvidence.fileCount(label(count).toString())==batch.items.size() && spinner!=null && selectedEmail(spinner);
+        AccessibilityNodeInfo cancel=nativeForm ? null : node(root,"cancel_button");
+        if (!nativeForm && cancel==null) cancel=exact(root,cancelLabel,true);
         boolean fullForm=cancel!=null && exact(root,title,false)!=null;
         if (window!=root.getWindowId()) {
             if (evidence.pressed() || !fullForm) return;
@@ -311,7 +355,7 @@ final class ShareSession {
         if (button==null && fullForm) button=exact(root,upload,true);
         if (count==null && fullForm) count=exact(root,quantity,false);
         if (count==null) { lastGate=waiting="The accepted file count is not visible in the Photos form."; return; }
-        if (!accountOnForm(root,spinner,fullForm)) {
+        if (!nativeForm && !accountOnForm(root,spinner,fullForm)) {
             formChecked=false; lastGate=waiting="The saved account could not be verified on the Photos form."; return;
         }
         String visible=label(count).toString();
@@ -326,7 +370,7 @@ final class ShareSession {
             // Never close the screen or submit a partial set. Cancel through the verified form only when it is
             // stable, the Upload button is ready and the package accepts fewer items than we sent.
 
-            if (act && smaller>0 && now-countChangedAt>60000 && now-lastAction>5000 && button.isEnabled() &&
+            if (act && smaller>0 && now-countChangedAt>60000 && now-lastAction>5000 && button!=null && button.isEnabled() &&
                     !evidence.pressed() && cancel!=null && cancel.isEnabled() && cancel.isClickable()) {
                 lastAction=now; if (cancel.performAction(AccessibilityNodeInfo.ACTION_CLICK)) loadFailed=true;
             }
@@ -343,7 +387,7 @@ final class ShareSession {
         if (target!=null) button=target;
         lastGate="The account, count and Upload label matched.";
         checkedAt=SystemClock.uptimeMillis(); manualEligible=true;
-        if (!act || pendingGesture || !button.isEnabled() || !button.isVisibleToUser() || checkedAt-lastAction<1800) {
+        if (!act || pendingGesture || !button.isEnabled() || !button.isVisibleToUser() || (lastAction!=0 && checkedAt-lastAction<800)) {
             waiting="Waiting for Photos to enable Upload."; return;
         }
         long time=checkedAt;
@@ -376,7 +420,7 @@ final class ShareSession {
         if (!dispatched) pendingGesture=false;
     }
     private void submitted(long at) {
-        evidence.submit(at); main.removeCallbacks(poll); main.postDelayed(poll,500);
+        evidence.submit(at); schedulePoll(150);
         hint("Photos is uploading this batch. Waiting for its completion message.");
     }
     static void returned(String token) {
@@ -403,7 +447,7 @@ final class ShareSession {
             MediaQueue db=MediaQueue.get(app); SharedPreferences p=MediaQueue.prefs(app);
             boolean confirmed=false;
             if (outcome==ShareEvidence.ERROR) db.error(batch,System.currentTimeMillis());
-            else if (outcome==ShareEvidence.SUCCESS) confirmed=db.confirm(batch);
+            else if (outcome==ShareEvidence.SUCCESS) confirmed=db.confirm(batch,p.getBoolean(MediaQueue.AFTER,true) && p.getBoolean(MediaQueue.PERMANENT,false));
             else db.finish(batch.token,MediaQueue.REVIEW);
             revoke();
             final boolean allRead=confirmed;
@@ -431,12 +475,9 @@ final class ShareSession {
                 if (MediaQueue.running(app)) {
                     String note;
                     if (allRead) {
-                        p.edit().putInt("batchSize",Math.min(p.getInt("batchCeiling",256),
-                            Math.max(p.getInt("batchSize",32),batch.items.size()*2))).apply();
                         note="Photos reported completion of "+batch.items.size()+" files.";
                     } else if (outcome==ShareEvidence.ERROR) {
                         if (smaller>0) p.edit().putInt("batchCeiling",smaller).apply();
-                        if (batch.items.size()>1) p.edit().putInt("batchSize",Math.max(1,batch.items.size()/2)).apply();
                         note=batch.items.size()==1 && batch.items.get(0).attempts>=2 ? "Three upload attempts failed. Original kept." : "Photos reported an error. A smaller batch or retry is queued.";
                     } else {
                         note=receipt;

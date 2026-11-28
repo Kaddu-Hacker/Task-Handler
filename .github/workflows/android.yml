@@ -40,7 +40,7 @@ jobs:
       - run: bash scripts/ci-sdk.sh
       - name: Enable emulator acceleration
         run: sudo chmod 666 /dev/kvm
-      - name: Verify bulk uploads and Android Trash with synthetic media
+      - name: Verify bulk uploads, Trash and permanent cleanup with synthetic media
         uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: 35
@@ -89,7 +89,7 @@ jobs:
           if [[ "$head" != "$GITHUB_SHA" ]]; then exit 0; fi
           if gh release view "$tag" >/dev/null 2>&1; then exit 0; fi
           gh release create "$tag" build/release/task-handler.apk --target "$GITHUB_SHA" --latest \
-            --title "Task Handler 1.$GITHUB_RUN_NUMBER" --notes "Production APK · Made By Kaddu@Anshu. Installs alongside old previews. Future production versions update in place."
+            --title "Task Handler 1.$GITHUB_RUN_NUMBER" --generate-notes --notes "Production APK · Made By Kaddu@Anshu. Installs alongside old previews. Future production versions update in place."
       - name: Remove temporary signing material
         if: always()
         run: rm -f "$RUNNER_TEMP/task-handler.p12" "$RUNNER_TEMP/task-handler.pass"

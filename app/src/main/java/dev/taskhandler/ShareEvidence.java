@@ -45,15 +45,24 @@ final class ShareEvidence {
         return "android.widget.Toast".equals(name) || "android.widget.Toast$TN".equals(name) ||
             name.endsWith(".ToastView") || name.endsWith(".ToastPresenter");
     }
-    void toast(String pkg, String type, String text, String success, String error, long time,boolean allowStandalone) {
-        if (!allowStandalone || !CleanupService.PHOTOS.equals(pkg) || !toastClass(type)) return;
-        // Binder may deliver the visible toast before the button's click event. Attach it only after
-        // the actual click timestamp, batch return and reporting package have all been checked.
-        message(text,success,error,time);
+    static boolean textToast(String pkg,String type,boolean notificationEvent,boolean hasPayload) {
+        return CleanupService.PHOTOS.equals(pkg) && !hasPayload && (notificationEvent || toastClass(type));
     }
-    void message(String text,String success,String error,long time) {
-        if (CleanupService.sameMessage(text,success)) successAt=Math.max(successAt,time);
-        else if (CleanupService.sameMessage(text,error)) errorAt=Math.max(errorAt,time);
+    private static String receiptText(String value) {
+        return java.text.Normalizer.normalize(clean(value),java.text.Normalizer.Form.NFKC)
+            .replaceAll("[\\p{Z}\\s]+"," ").trim().replaceFirst("[.!]+$","").trim().toLowerCase(Locale.ROOT);
+    }
+    static int classify(String value,String success,String error) {
+        if (value==null || value.length()>512) return UNKNOWN;
+        String text=receiptText(value);
+        if (text.isEmpty()) return UNKNOWN;
+        if (text.equals(receiptText(error)) || text.equals("upload failed") || text.equals("upload unsuccessful")) return ERROR;
+        return text.equals(receiptText(success)) || text.equals("upload complete") || text.equals("upload successful") ? SUCCESS : UNKNOWN;
+    }
+    void record(int result,long time,boolean attributable) {
+        if (!attributable) return;
+        if (result==ERROR) errorAt=Math.max(errorAt,time);
+        if (result==SUCCESS) successAt=Math.max(successAt,time);
     }
     private boolean matches(long time) {
         return pressed() && returned>=0 && time>=submitted && Math.abs(returned-time)<=GRACE;

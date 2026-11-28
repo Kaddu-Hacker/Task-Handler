@@ -32,6 +32,7 @@ public final class MainActivity extends Activity implements SharedPreferences.On
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
         prefs = Access.prefs(this);
+        if (prefs.contains("access")) prefs.edit().remove("access").apply();
         updates = state == null ? UPDATES.equals(getIntent().getAction()) : state.getBoolean("updates");
         try { version = ReleaseClient.installed(this); } catch (Exception ignored) {}
         int ready = prefs.getInt("ready", 0);
@@ -41,7 +42,11 @@ public final class MainActivity extends Activity implements SharedPreferences.On
         }
         getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);
         UpdateJob.schedule(this);
-        if (prefs.contains("access") && System.currentTimeMillis() - prefs.getLong("checked", 0L) > 900_000) UpdateJob.check(this);
+        if (!preview() && Build.VERSION.SDK_INT>=33 && !prefs.getBoolean("askedUpdateNotifications",false)) {
+            prefs.edit().putBoolean("askedUpdateNotifications",true).apply();
+            requestNotifications();
+        }
+        if (!preview() && System.currentTimeMillis() - prefs.getLong("checked", 0L) > 900_000) UpdateJob.check(this);
     }
 
     @Override public void onResume() {
@@ -88,13 +93,8 @@ public final class MainActivity extends Activity implements SharedPreferences.On
         add(page, label(updates ? "Update settings" : "On this device", 22, INK, true), 38);
         LinearLayout settings = panel(WHITE, 18); add(page, settings, 14);
         if (updates) {
-            section(settings, "Private repository", "Kaddu-Hacker/Task-Handler", null);
+            section(settings, "GitHub Releases", "Kaddu-Hacker/Task-Handler · Open downloads", this::openReleases);
             if (!preview()) {
-                divider(settings);
-                section(settings, "Release access", prefs.contains("access") ? "Manage the read-only GitHub credential on this device." :
-                "Connect a read-only GitHub credential on this device.", this::credentials);
-            }
-            if (prefs.contains("access")) {
                 divider(settings);
                 String last = prefs.contains("checked") ? DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT)
                     .format(new Date(prefs.getLong("checked", 0))) : "No completed check yet";
@@ -131,24 +131,20 @@ public final class MainActivity extends Activity implements SharedPreferences.On
     private void openArchive() { startActivity(new Intent(this,ArchiveActivity.class)); }
 
     private void updateHero(LinearLayout hero) {
-        boolean connected = prefs.contains("access");
         int latest = prefs.getInt("latest", 0), ready = prefs.getInt("ready", 0), approved = prefs.getInt("approved", 0);
         boolean installable = ready > version && ReleaseClient.apk(this, ready).isFile();
         boolean preview = preview();
-        add(hero, label("PRIVATE RELEASES", 12, MINT, true), 0);
-        String title = preview ? "Preview build" : !connected ? "Connect releases" : installable ? "Ready to install" :
+        add(hero, label("GITHUB RELEASES", 12, MINT, true), 0);
+        String title = preview ? "Preview build" : installable ? "Ready to install" :
             latest > version ? "Update available" : latest > 0 ? "Release status" : "Check releases";
         add(hero, label(title, 29, WHITE, true), 16);
         String status = preview ? "Install the signed release build to receive in-place updates." :
-            connected ? prefs.getString("status", "Ready to check for a release.") : "Use read-only access to your private GitHub repository.";
+            prefs.getString("status", "Checks public releases automatically.");
         add(hero, label(status, 15, 0xffd6e5dd, false), 8);
-        String action = preview ? "Open releases" : !connected ? "Connect repository" : installable ? "Install update" :
+        String action = preview ? "Open releases" : installable ? "Install update" :
             approved > 0 ? "Download queued" : latest > version ? "Download v1." + latest : "Check now";
         Button b = button(action, MINT, PINE, () -> {
-            if (preview) {
-                try { startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/Kaddu-Hacker/Task-Handler/releases"))); }
-                catch (ActivityNotFoundException e) { message("Open GitHub", "Visit Kaddu-Hacker/Task-Handler → Releases."); }
-            } else if (!connected) credentials();
+            if (preview) openReleases();
             else if (installable) install(ready);
             else if (latest > version) { requestNotifications(); UpdateJob.approve(this, latest); }
             else check();
@@ -167,26 +163,9 @@ public final class MainActivity extends Activity implements SharedPreferences.On
             requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, 7);
     }
 
-    private void credentials() {
-        EditText field = new EditText(this);
-        field.setSingleLine(true); field.setHint("Fine-grained access token");
-        field.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
-        field.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO); field.setSaveEnabled(false);
-        LinearLayout wrap = column(); pad(wrap, 24, 10, 24, 0); wrap.addView(field);
-        AlertDialog.Builder b = new AlertDialog.Builder(this).setTitle("Release access")
-            .setMessage("Use a fine-grained GitHub token limited to Task-Handler with Contents: Read-only. It is encrypted on this device.")
-            .setView(wrap).setNegativeButton("Cancel", null).setPositiveButton("Connect", null);
-        if (prefs.contains("access")) b.setNeutralButton("Disconnect", (d,w) -> UpdateJob.disconnect(this));
-        AlertDialog dialog = b.create();
-        dialog.getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
-        dialog.setOnShowListener(ignored -> dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
-            String token = field.getText().toString().trim();
-            if (token.isEmpty() || token.matches(".*\\s.*")) { field.setError("Enter a GitHub access token."); return; }
-            try {
-                Access.save(this, token); field.setText(""); dialog.dismiss(); UpdateJob.schedule(this); check();
-            } catch (Exception e) { field.setError("Could not save access in the Android Keystore."); }
-        }));
-        dialog.show();
+    private void openReleases() {
+        try { startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/Kaddu-Hacker/Task-Handler/releases"))); }
+        catch (ActivityNotFoundException e) { message("Open GitHub", "Visit Kaddu-Hacker/Task-Handler → Releases."); }
     }
 
     private void autoInstall() {

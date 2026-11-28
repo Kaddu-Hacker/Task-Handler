@@ -53,18 +53,19 @@ public final class ArchiveActivity extends Activity {
             ui.postDelayed(this,300);
         }
     };
-    private CheckBox cleanup;
+    private TextView cleanupMode,batchText;
+    private boolean permanentRequest;
     private long readRequest;
 
     static boolean inFront() { return front != null && front.visible; }
-    static void changed() { if (inFront()) { front.refresh(); front.later(600); } }
+    static void changed() { if (inFront()) { front.refresh(); front.later(80); } }
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
         prefs=MediaQueue.prefs(this);
         auto=AUTO.equals(getIntent().getAction());
         if (state!=null) {
-            shareToken=state.getString("share"); trashToken=state.getString("trash");
+            shareToken=state.getString("share"); trashToken=state.getString("trash"); permanentRequest=state.getBoolean("permanentRequest");
             wantsStart=state.getBoolean("start"); serviceRequested=state.getBoolean("settings");
             auto=state.getBoolean("auto");
         }
@@ -72,16 +73,16 @@ public final class ArchiveActivity extends Activity {
     }
     @Override public void onSaveInstanceState(Bundle out) {
         super.onSaveInstanceState(out);
-        out.putString("share",shareToken); out.putString("trash",trashToken);
+        out.putString("share",shareToken); out.putString("trash",trashToken); out.putBoolean("permanentRequest",permanentRequest);
         out.putBoolean("start",wantsStart); out.putBoolean("settings",serviceRequested); out.putBoolean("auto",auto);
     }
-    @Override public void onResume() { super.onResume(); front=this; visible=true; refresh(); ui.removeCallbacks(renderProgress); renderProgress.run(); later(500); }
+    @Override public void onResume() { super.onResume(); front=this; visible=true; refresh(); ui.removeCallbacks(renderProgress); renderProgress.run(); later(100); }
     @Override public void onPause() {
         visible=false; ui.removeCallbacks(renderProgress); if (front==this) front=null; ui.removeCallbacks(next); super.onPause();
     }
     @Override public void onWindowFocusChanged(boolean focus) {
         super.onWindowFocusChanged(focus); hadFocus=focus;
-        if (focus && visible && prefs!=null) later(500);
+        if (focus && visible && prefs!=null) later(100);
     }
     @Override public void onBackPressed() {
         if (MediaQueue.running(this) && prefs.getBoolean(MediaQueue.PENDING,false)) pause();
@@ -129,9 +130,8 @@ public final class ArchiveActivity extends Activity {
         accessText=row(settings,"Media access",this::requestMedia);
         foldersText=row(settings,"Manage priority folders",this::folders);
         cleanupText=row(settings,"Cleanup permission",() -> manageMedia(this,getPackageName()));
-        cleanup=new CheckBox(this); cleanup.setText("Move confirmed local files to Trash automatically");
-        cleanup.setChecked(prefs.getBoolean(MediaQueue.AFTER,true)); add(settings,cleanup,9);
-        cleanup.setOnCheckedChangeListener((b,v) -> { prefs.edit().putBoolean(MediaQueue.AFTER,v).apply(); refresh(); later(300); });
+        batchText=row(settings,"Batch size",this::chooseBatch);
+        cleanupMode=row(settings,"After a confirmed upload",this::chooseCleanup);
         add(page,button("Scan again",MINT,PINE,() -> { if (MediaQueue.running(this)) scan(); else { wantsStart=true; setup(); } }),15);
         resetTracking=button("Review unresolved upload tracking",PAPER,PINE,() -> {
             if (MediaQueue.running(this) || ShareSession.token()!=null) { info("Upload results","Pause backup and wait for the current transfer to finish first."); return; }
@@ -179,14 +179,18 @@ public final class ArchiveActivity extends Activity {
             prefs.getInt("scanExtra",0)+" additional files"+
             (oldest>0 ? "\nOldest file: "+android.text.format.DateFormat.getDateFormat(this).format(oldest) : "")+
             (failed>0 ? "\n"+failed+" folders unavailable." : "") : ""));
+        int custom=prefs.getInt("customBatchSize",0);
+        batchText.setText(custom==0 ? "Automatic · 35–125 files per batch" : custom+" files per batch");
+        cleanupMode.setText(!prefs.getBoolean(MediaQueue.AFTER,true) ? "Keep on device" :
+            prefs.getBoolean(MediaQueue.PERMANENT,false) ? "Permanently delete newly confirmed files" : "Move to Android Trash");
         cleanupText.setText(Build.VERSION.SDK_INT<31 ? "Android media-management access requires Android 12 or later." :
-            canTrash() ? "Confirmed items with an Android Trash destination can be moved automatically." : "Allow Task Handler to move confirmed batches to the Android Trash without repeated approval.");
+            canTrash() ? "Android can apply your chosen cleanup to confirmed media." : "Allow Android to apply the selected cleanup to confirmed batches.");
         if (account.isEmpty()) { counts.setText("Old photos and videos are included. Files are sent in batches."); return; }
         long stamp=++readRequest;
         MediaQueue.IO.execute(() -> {
             int[] c=MediaQueue.get(this).counts(account);
             ui.post(() -> { if (!isDestroyed() && stamp==readRequest) counts.setText(
-                c[0]+" queued  ·  "+c[1]+" uploading\n"+c[2]+" confirmed, on device  ·  "+c[4]+" moved to Trash\n"+
+                c[0]+" queued  ·  "+c[1]+" uploading\n"+c[2]+" confirmed, on device  ·  "+c[4]+" moved to Trash · "+c[7]+" deleted\n"+
                 c[3]+" uploads to review  ·  "+c[5]+" cleanup holds"); });
         });
     }
@@ -210,6 +214,45 @@ public final class ArchiveActivity extends Activity {
                 .putBoolean(MediaQueue.PENDING,false).remove(MediaQueue.NOTE).apply();
             wantsStart=start; d.dismiss(); refresh(); if (start) later(300);
         })); d.show();
+    }
+    private void chooseBatch() {
+        EditText field=new EditText(this);
+        field.setInputType(InputType.TYPE_CLASS_NUMBER); field.setSingleLine(true); field.setHint("1–256 files");
+        int custom=prefs.getInt("customBatchSize",0);
+        if (custom>0) field.setText(String.valueOf(custom));
+        AlertDialog dialog=new AlertDialog.Builder(this).setTitle("Batch size").setView(field)
+            .setMessage("Automatic picks a new target from 35 to 125 for each batch. Smaller queues, retries and Android sharing limits can reduce it.")
+            .setNegativeButton("Cancel",null).setNeutralButton("Automatic",(d,w) -> {
+                prefs.edit().remove("customBatchSize").apply(); refresh();
+            }).setPositiveButton("Save",null).create();
+        dialog.setOnShowListener(d -> dialog.getButton(-1).setOnClickListener(v -> {
+            int size;
+            try { size=Integer.parseInt(field.getText().toString().trim()); }
+            catch (NumberFormatException e) { size=0; }
+            if (size<1 || size>256) { field.setError("Enter 1 to 256"); return; }
+            prefs.edit().putInt("customBatchSize",size).apply(); dialog.dismiss(); refresh();
+        }));
+        dialog.show();
+    }
+    private void chooseCleanup() {
+        int mode=!prefs.getBoolean(MediaQueue.AFTER,true) ? 0 : prefs.getBoolean(MediaQueue.PERMANENT,false) ? 2 : 1;
+        new AlertDialog.Builder(this).setTitle("After a confirmed upload").setSingleChoiceItems(
+            new String[]{"Keep on device","Move to Android Trash","Permanently delete"},mode,(dialog,choice) -> {
+                dialog.dismiss();
+                if (choice==2 && mode!=2) {
+                    new AlertDialog.Builder(this).setTitle("Delete future confirmed originals permanently?")
+                        .setMessage("Android will delete eligible local originals after Photos reports completion and opens the whole batch. These files skip Trash and cannot be restored from this phone. Older confirmations keep their Trash treatment.")
+                        .setPositiveButton("Enable permanent deletion",(d,w) -> saveCleanup(2))
+                        .setNegativeButton("Cancel",null).show();
+                } else saveCleanup(choice);
+            }).setNegativeButton("Close",null).show();
+    }
+    private void saveCleanup(int choice) {
+        prefs.edit().putBoolean(MediaQueue.AFTER,choice!=0).putBoolean(MediaQueue.PERMANENT,choice==2).apply();
+        refresh(); later(80);
+    }
+    static int batchTarget(int custom) {
+        return custom>=1 && custom<=256 ? custom : java.util.concurrent.ThreadLocalRandom.current().nextInt(35,126);
     }
     private void storageAccess() {
         if (Build.VERSION.SDK_INT>=30) {
@@ -240,7 +283,7 @@ public final class ArchiveActivity extends Activity {
         if (Build.VERSION.SDK_INT>=30 && !SharedMedia.allowed() && !prefs.getBoolean("explainedSharedCoverage",false)) {
             prefs.edit().putBoolean("explainedSharedCoverage",true).apply();
             new AlertDialog.Builder(this).setTitle("Search all shared folders")
-                .setMessage("Android’s All files access grants read and write access to shared storage. Task Handler uses it to search for photos and videos outside the gallery, including on mounted SD cards. Cleanup uses Android Trash after upload confirmation.")
+                .setMessage("Android’s All files access grants read and write access to shared storage. Task Handler uses it to search for photos and videos outside the gallery, including on mounted SD cards. After confirmation, cleanup follows your selected setting.")
                 .setPositiveButton("Open storage access",(d,w) -> storageAccess()).setNegativeButton("Use media library",(d,w) -> later(350))
                 .setOnCancelListener(d -> wantsStart=false).show(); return;
         }
@@ -287,7 +330,7 @@ public final class ArchiveActivity extends Activity {
                 !prefs.getBoolean("explainedArchiveTrash",false)) {
             prefs.edit().putBoolean("explainedArchiveTrash",true).apply();
             new AlertDialog.Builder(this).setTitle("Allow automatic cleanup")
-                .setMessage("Android can let Task Handler move a confirmed batch to Trash without asking about each file. You can grant this access once, or back up now and keep the local files.")
+                .setMessage("Android can apply your chosen cleanup to confirmed media without asking about each file. You can grant this access once, or back up now and keep the local files.")
                 .setPositiveButton("Open media management",(d,w) -> manageMedia(this,getPackageName()))
                 .setNegativeButton("Back up now",(d,w) -> later(350)).setOnCancelListener(d -> wantsStart=false).show();
             return;
@@ -348,7 +391,7 @@ public final class ArchiveActivity extends Activity {
                 catch (ActivityNotFoundException | SecurityException unavailable) { /* Explain below. */ }
             }
         }
-        new AlertDialog.Builder(activity).setTitle("Media-management access").setMessage("This Android version or device cannot open the media-management panel. Confirmed files stay on the device if Android cannot move them to Trash.")
+        new AlertDialog.Builder(activity).setTitle("Media-management access").setMessage("This Android version or device cannot open the media-management panel. Confirmed files stay on the device if Android cannot apply the selected cleanup.")
             .setPositiveButton("Close",null).show();
     }
     private boolean canTrash() {
@@ -367,7 +410,7 @@ public final class ArchiveActivity extends Activity {
         if (!CleanupService.available()) { note("Waiting for the Android photo automation service."); later(5000); return; }
         String acct=MediaQueue.account(this);
         boolean clean=prefs.getBoolean(MediaQueue.AFTER,true) && canTrash(), network=online();
-        int limit=Math.min(prefs.getInt("batchSize",32),prefs.getInt("batchCeiling",256));
+        int limit=Math.min(batchTarget(prefs.getInt("customBatchSize",0)),prefs.getInt("batchCeiling",256));
         busy=true;
         MediaQueue.IO.execute(() -> {
             try {
@@ -375,7 +418,11 @@ public final class ArchiveActivity extends Activity {
                 if (clean) {
                     ArrayList<MediaQueue.Item> safe=new ArrayList<>();
                     ArrayList<Uri> uris=new ArrayList<>();
-                    for (MediaQueue.Item item:db.nextCleanup(acct)) {
+                    boolean permanent=prefs.getBoolean(MediaQueue.PERMANENT,false);
+                    List<MediaQueue.Item> items=db.nextCleanup(acct,permanent);
+                    if (permanent && items.isEmpty()) { permanent=false; items=db.nextCleanup(acct,false); }
+                    final boolean delete=permanent;
+                    for (MediaQueue.Item item:items) {
                         if (!MediaQueue.unchanged(this,item)) { db.cleaned(acct,item,MediaQueue.HELD); continue; }
                         Uri uri=MediaQueue.trashUri(this,item);
                         if (uri==null || !"media".equals(uri.getAuthority())) { db.cleaned(acct,item,MediaQueue.HELD); continue; }
@@ -383,7 +430,7 @@ public final class ArchiveActivity extends Activity {
                     }
                     if (!safe.isEmpty()) {
                         String token=UUID.randomUUID().toString(); db.claimTrash(acct,safe,token);
-                        ui.post(() -> launchTrash(token,uris)); return;
+                        ui.post(() -> launchCleanup(token,uris,delete)); return;
                     }
                 }
                 MediaQueue.Batch batch=network ? db.reserve(acct,System.currentTimeMillis(),limit,getPackageName()) : null;
@@ -435,14 +482,14 @@ public final class ArchiveActivity extends Activity {
             shareToken=null; pause(); note("Android could not open the verified Photos share screen. Originals are on the device.");
         }
     }
-    private void launchTrash(String token,ArrayList<Uri> uris) {
+    private void launchCleanup(String token,ArrayList<Uri> uris,boolean delete) {
         busy=false;
-        if (!ready() || !MediaQueue.running(this) || !prefs.getBoolean(MediaQueue.AFTER,true) || !canTrash()) {
+        if (!ready() || !MediaQueue.running(this) || !prefs.getBoolean(MediaQueue.AFTER,true) || (delete && !prefs.getBoolean(MediaQueue.PERMANENT,false)) || !canTrash()) {
             MediaQueue.IO.execute(() -> MediaQueue.get(this).finishTrash(token,MediaQueue.REPORTED)); return;
         }
-        trashToken=token;
+        trashToken=token; permanentRequest=delete;
         try {
-            PendingIntent action=MediaStore.createTrashRequest(getContentResolver(),uris,true);
+            PendingIntent action=delete ? MediaStore.createDeleteRequest(getContentResolver(),uris) : MediaStore.createTrashRequest(getContentResolver(),uris,true);
             startIntentSenderForResult(action.getIntentSender(),TRASH,null,0,0,0);
         } catch (Exception e) {
             trashToken=null;
@@ -455,7 +502,8 @@ public final class ArchiveActivity extends Activity {
         if (code==SHARE) { ShareSession.returned(shareToken); shareToken=null; }
         if (code==TRASH && trashToken!=null) {
             String token=trashToken; trashToken=null;
-            MediaQueue.IO.execute(() -> { MediaQueue.get(this).finishTrash(token,result==RESULT_OK ? MediaQueue.TRASHED : MediaQueue.HELD);
+            int finished=permanentRequest ? MediaQueue.DELETED : MediaQueue.TRASHED;
+            MediaQueue.IO.execute(() -> { MediaQueue.get(this).finishTrash(token,result==RESULT_OK ? finished : MediaQueue.HELD);
                 ui.post(ArchiveActivity::changed); });
         }
         if (code==FOLDER && result==RESULT_OK && data!=null && data.getData()!=null) {
@@ -466,7 +514,7 @@ public final class ArchiveActivity extends Activity {
                 if (MediaQueue.running(this)) scan();
             } catch (SecurityException e) { note("This folder provider did not grant persistent read access."); }
         }
-        if (visible) { refresh(); later(600); }
+        if (visible) { refresh(); later(100); }
     }
     private void info(String title,String body) { new AlertDialog.Builder(this).setTitle(title).setMessage(body).setPositiveButton("Close",null).show(); }
     private int dp(int x) { return Math.round(x*getResources().getDisplayMetrics().density); }
