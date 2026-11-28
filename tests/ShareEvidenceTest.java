@@ -7,6 +7,7 @@ public final class ShareEvidenceTest {
     public static void main(String[] args) {
         check(ShareEvidence.accountMatches("archive@example.invalid","ARCHIVE@example.invalid"),"saved account");
         check(!ShareEvidence.accountMatches("archive@example.invalid","other@example.invalid"),"different account");
+        check(ShareEvidence.accountMatches("archive@example.invalid","\u2068archive@example.invalid\u2069"),"direction markers around account");
         check(!ShareEvidence.accountMatches("",""),"missing account");
         check(ShareEvidence.buttonMatches("UPLOAD","Upload",java.util.Locale.ENGLISH),"Android all-caps button");
         check(ShareEvidence.buttonMatches("Upload","Upload",java.util.Locale.ENGLISH),"standard upload button");

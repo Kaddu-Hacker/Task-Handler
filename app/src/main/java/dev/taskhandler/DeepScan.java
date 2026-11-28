@@ -10,6 +10,7 @@ import java.util.Locale;
 /** Media type recognition inside an explicitly granted document tree. */
 final class DeepScan {
     static final class Coverage {
+        final ScanProgress progress=new ScanProgress();
         int volumes, directories, extra, unavailable;
         long oldest;
     }

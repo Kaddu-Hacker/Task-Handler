@@ -16,11 +16,13 @@ if [[ -e "$key" && ! -s "$pass" ]] || [[ ! -e "$key" && -e "$pass" ]]; then
     echo 'Incomplete local signing identity. Restore the matching keystore and password first.' >&2
     exit 1
 fi
-if [[ ! -e "$key" ]]; then
-    openssl rand -hex 32 > "$pass"
-    keytool -genkeypair -noprompt -storetype PKCS12 -alias taskhandler -keyalg RSA -keysize 3072 \
-        -validity 10000 -dname 'CN=Task Handler Android Releases' -storepass:file "$pass" -keystore "$key"
+if [[ ! -s "$key" || ! -s "$pass" ]]; then
+    echo 'Restore the original release.p12 and password. A replacement key cannot update existing installations.' >&2
+    exit 1
 fi
+expected=$(cat "$(dirname "$0")/../signing-cert.sha256")
+actual=$(keytool -exportcert -alias taskhandler -storepass:file "$pass" -keystore "$key" | sha256sum | cut -d' ' -f1)
+[[ "$actual" == "$expected" ]] || { echo 'Signing certificate does not match production.' >&2; exit 1; }
 keytool -list -alias taskhandler -storepass:file "$pass" -keystore "$key" >/dev/null
 python3 - "$key" "$pass" <<'PY' | gh secret set ANDROID_SIGNING_BUNDLE -R "$repo"
 import base64, json, pathlib, sys

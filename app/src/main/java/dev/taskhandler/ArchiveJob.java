@@ -34,7 +34,7 @@ public final class ArchiveJob extends JobService {
             if (!account.isEmpty() && MediaQueue.running(app)) {
                 try {
                     MediaQueue db = MediaQueue.get(app);
-                    if (!MediaQueue.readable(app) && prefs.getStringSet(MediaQueue.TREES,java.util.Collections.emptySet()).isEmpty())
+                    if (!SharedMedia.allowed() && !MediaQueue.readable(app) && prefs.getStringSet(MediaQueue.TREES,java.util.Collections.emptySet()).isEmpty())
                         throw new SecurityException();
                     DeepScan.Coverage report = db.scan(app,account);
                     if (account.equals(MediaQueue.account(app)) && MediaQueue.running(app)) {

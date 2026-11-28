@@ -71,6 +71,9 @@ public final class QueueDeviceTest extends Activity {
             check(coverage.directories>=25 && coverage.extra==2 && coverage.oldest<=1262304000000L,"recursive scan missed old unindexed media");
             check(db.counts(EMAIL)[0]==12,"expected ten indexed and two deep files");
             db.scan(c,EMAIL); check(db.counts(EMAIL)[0]==12,"repeat deep scan duplicated a source");
+            MediaQueue.Batch priority=db.reserve(EMAIL,System.currentTimeMillis(),32,c.getPackageName());
+            check(priority!=null && priority.items.size()==1 && priority.items.get(0).uri.getAuthority().equals("fixture.local.archive"),"priority media must precede indexed library batches");
+            db.finish(priority.token,MediaQueue.QUEUED);
             MediaQueue.prefs(c).edit().putBoolean(MediaQueue.RUN,true).putBoolean(MediaQueue.AFTER,true)
                 .putBoolean(MediaQueue.PENDING,true).putString(MediaQueue.ACCOUNT,EMAIL).commit();
             check(MediaStore.canManageMedia(c),"media management access is missing");
@@ -103,6 +106,19 @@ public final class QueueDeviceTest extends Activity {
             try (Cursor rows=c.getContentResolver().query(MediaStore.Video.Media.EXTERNAL_CONTENT_URI,new String[]{"_display_name"},args,null)) {
                 check(rows!=null && rows.getCount()==2,"system Trash must contain 2 videos");
             }
+            check(SharedMedia.allowed(),"shared storage access missing in fixture");
+            java.io.File archive=new java.io.File(android.os.Environment.getExternalStorageDirectory(),"Download/.fixture-old-camera");
+            check(archive.mkdirs(),"create isolated media fixture");
+            java.io.File ignored=new java.io.File(archive,".nomedia"); check(ignored.createNewFile(),"no-media marker");
+            java.io.File photo=new java.io.File(archive,"old-camera.jpg");
+            try (java.io.OutputStream out=new java.io.FileOutputStream(photo)) { out.write(new byte[]{-1,-40,-1,-39}); }
+            db.scan(c,"shared-test");
+            try (Cursor row=db.getReadableDatabase().rawQuery("SELECT uri,kind,fingerprint,attempts,rowid FROM item WHERE account=? AND uri LIKE 'shared-media:%' AND location LIKE '%/.fixture-old-camera/old-camera.jpg'",new String[]{"shared-test"})) {
+                check(row.moveToFirst(),"automatic discovery outside priority folders and gallery");
+                MediaQueue.Item item=new MediaQueue.Item(row);
+                check(MediaQueue.unchanged(c,item) && MediaQueue.trashUri(c,item)==null,"raw media fingerprint and Trash boundary");
+            }
+            check(MediaQueue.prefs(c).contains("receiptTime") && MediaQueue.prefs(c).getString("receiptAccount","").equals(EMAIL),"last upload result is missing");
             result("Bulk device checks passed: 24 nested levels, hidden album, old extensionless media, delayed Upload button, automated gesture, user click, late receipt, split retry and Android Trash.");
 
         } catch(Throwable t) {

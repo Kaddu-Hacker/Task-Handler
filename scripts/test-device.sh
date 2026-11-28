@@ -47,12 +47,14 @@ emulator_flag=$(adb shell getprop ro.boot.qemu | tr -d '\r')
 legacy_flag=$(adb shell getprop ro.kernel.qemu | tr -d '\r')
 [[ "$emulator_flag" == 1 || "$legacy_flag" == 1 ]]
 adb install "$work/signed.apk"
+adb shell pm grant app.revanced.android.photos android.permission.POST_NOTIFICATIONS
 adb install "$work/companion/build/preview/task-handler.apk"
 app=dev.taskhandler.preview
 adb shell pm grant "$app" android.permission.READ_MEDIA_IMAGES
 adb shell pm grant "$app" android.permission.READ_MEDIA_VIDEO
 adb shell pm grant "$app" android.permission.ACCESS_MEDIA_LOCATION
 adb shell appops set "$app" MANAGE_MEDIA allow
+adb shell appops set "$app" MANAGE_EXTERNAL_STORAGE allow
 # This disposable headless emulator has no operator to dismiss unrelated launcher crash dialogs.
 adb shell settings put global hide_error_dialogs 1
 adb shell settings put secure anr_show_background 0
@@ -74,6 +76,23 @@ cat "$work/test.log"
 if ! grep -q 'Bulk device checks passed' "$work/test.log"; then
     adb shell dumpsys accessibility | grep -iE 'enabledServices|bound services|crashedServices|dev.taskhandler' | head -35 || true
     adb shell dumpsys activity activities | grep -E 'mResumedActivity|topResumedActivity' | head || true
-    adb logcat -d -s AndroidRuntime:E SimulatedPhotos:E BulkDeviceTest:I ActivityTaskManager:W ToastPresenter:W | tail -90
+    adb logcat -d -s AndroidRuntime:E SimulatedPhotos:I NotificationService:W BulkDeviceTest:I ActivityTaskManager:W ToastPresenter:W | tail -200
     exit 1
 fi
+
+export SIGNING_KEYSTORE="$work/upgrade.p12" STORE_PASSWORD="$TEST_PASSWORD"
+keytool -genkeypair -noprompt -keystore "$SIGNING_KEYSTORE" -storetype PKCS12 -alias taskhandler \
+    -storepass:env STORE_PASSWORD -keyalg RSA -keysize 2048 -validity 10 -dname 'CN=Emulator upgrade test' >/dev/null 2>&1
+for version in 11 12; do
+    bash "$work/companion/scripts/build.sh" release "$version"
+    apk="$work/companion/build/release/task-handler.apk"
+    if [[ "$version" == 11 ]]; then
+        adb install "$apk"
+        adb shell run-as dev.taskhandler mkdir -p files
+        adb shell run-as dev.taskhandler touch files/upgrade-sentinel
+    else
+        adb install -r "$apk"
+        adb shell run-as dev.taskhandler ls files/upgrade-sentinel
+        adb shell dumpsys package dev.taskhandler | grep -F 'versionCode=12 '
+    fi
+done

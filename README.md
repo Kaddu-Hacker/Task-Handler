@@ -4,11 +4,13 @@ Lightweight native Android companion for `app.revanced.android.photos`, with sig
 
 ## Back up the device in bulk
 
-Open **Back up existing files**. Save the email shown in the ReVanced Photos upload screen, allow media access, and enable **Task Handler photo automation** in Android Accessibility settings. **Start backup** inventories photos and videos on mounted shared-storage volumes regardless of when Task Handler was installed. The queue starts with the oldest files. **Deep scan folders** lets you grant an archive parent on internal storage or an SD card once. Every scan walks its readable descendants, including hidden albums exposed by the document provider. It continues past an unreadable sibling, recognizes old camera extensions and checks headers of ambiguously typed files within that grant. The queue shows folder coverage, extra files found and the oldest file date. It also checks other accessible Android media-index rows tagged as photos or videos. Android-protected app directories and ungranted folders outside the media index remain outside this scope. **Included folders** can add local folders outside the media index. On Android 14 and later, selected-photo access limits the scan to the accessible selection.
+Open **Open backup queue** and save the email displayed in ReVanced Photos. Enable Task Handler’s accessibility service. **Priority folders** searches the selected documents and subfolders first, then scans the full accessible media index across mounted volumes. **Device coverage** offers Android’s optional **All files access** on Android 11 and later for read-only discovery of image and video files in other shared folders. Android-protected private directories and recycle bins are excluded. Unindexed media without an Android Trash mapping stays on the device after upload. The dashboard shows actual collection counts, folders visited, entries checked and elapsed time. Folder enumeration uses an indeterminate indicator while the total is unknown.
 
 Task Handler sends read-only URI grants directly to the upload activity in `app.revanced.android.photos`, version `7.84.0.948508402` (52052032), signed by the certificate from the supplied APK. The original Google Photos package is never a destination. The selected email and the localized **file count** must match the saved destination and submitted batch before automation presses **Upload**. The receiver chooses how to render its avatar. Task Handler waits while Photos loads the selected media and enables Upload. When Android declines the accessibility click, it can tap within the verified button’s on-screen bounds. A manual tap on that same verified button is also recognized. The sender does not force-close a slow upload screen.
 
 The first batch can contain 32 files of the same media type. Successful batches can grow to 256 within the serialized Android intent budget. If Photos rejects a batch, the queue backs off and tries smaller groups. An isolated file with three explicit failures is held for review. These are sender limits. Photos does not publish a fixed item maximum in this share screen.
+
+On Android 13 and later, enable notifications for the ReVanced package in **Photos completion messages**. Android can suppress a background result toast when that package has notifications disabled. The last observed batch result remains visible in the queue.
 
 A completion requires the package-scoped **Upload complete** message for the active share, the return of its activity, and a recorded read grant opened by Photos for every file. In the inspected build, the upload task iterates the accepted URI list, collects the uploaded media keys internally, and signals success on finishing that loop. When Photos returns early, the companion keeps the batch’s read grants valid for up to two minutes to receive the package-attributed result. It revokes the grants when the batch settles. The companion sees the batch response. It cannot retrieve those internal media keys or query the cloud library. Missing messages, unread members, interruptions and conflicting outcomes leave local copies in place.
 
@@ -18,17 +20,11 @@ A persisted Android job revisits the media index about every six hours. **Scan a
 
 [Editable Android design](https://www.figma.com/design/FmKw5vnLQEDb3OyVWuJ6T2?node-id=8-22) · [Android media-management access](https://developer.android.com/training/data-storage/shared/media#media-management-permission)
 
-## Configure signed releases once
+## Signed releases
 
-From a private checkout on the owner's computer, with GitHub CLI signed in and Java, OpenSSL and Python 3 available, run:
+GitHub Actions uses the configured `ANDROID_SIGNING_BUNDLE` repository secret. The public certificate fingerprint is recorded in `signing-cert.sha256`. Removing this secret without a backup can prevent future in-place updates. The recovery helper accepts the original matching keystore. Anyone with authority to change release workflows can affect how signing credentials are used.
 
-```sh
-bash scripts/configure-signing.sh
-```
-
-This creates a stable PKCS12 identity outside the repository, saves it as the repository Actions secret `ANDROID_SIGNING_BUNDLE`, and starts the first release build. Back up the generated keystore and password separately from the repository. Existing signing secrets are preserved. Someone with access to change workflows on the release branch can change how its signing credentials are used.
-
-Pushes to `main` publish `task-handler.apk` under [Releases](https://github.com/Kaddu-Hacker/Task-Handler/releases). Before release signing is configured, the APK appears as a **Pre-release** tagged `v1.<workflow run number>-preview`. Each preview uses a temporary signing key and a separate app ID from production. After signing is configured, builds use the stable signing identity and are published as regular releases tagged `v1.<workflow run number>`. The in-app updater uses regular releases.
+Pushes to `main` publish a signed production APK in [Releases](https://github.com/Kaddu-Hacker/Task-Handler/releases). The workflow requires the permanent Actions signing secret and checks the certificate against `signing-cert.sha256`. Pull-request previews are disposable test artifacts. The first production install uses `dev.taskhandler` alongside the old `dev.taskhandler.preview`. Pause the old preview and grant the production app its own permissions. Subsequent production versions update in place.
 
 ## Enable updates on the phone
 
