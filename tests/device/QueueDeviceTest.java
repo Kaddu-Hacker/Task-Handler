@@ -93,6 +93,11 @@ public final class QueueDeviceTest extends Activity {
             check(!db.confirm(b,true) && db.counts(EMAIL)[3]==8,"partial reads marked confirmed");
             check(db.nextCleanup(EMAIL,true).isEmpty(),"partial batch cannot be deleted");
             db.retry(EMAIL); check(db.counts("other@example.invalid")[0]==0,"cross-account records");
+            b=db.reserve(EMAIL,now,32,c.getPackageName());
+            for (MediaQueue.Item item:b.items) db.opened(b.token,item.id,true);
+            check(db.confirm(b,false) && db.nextCleanup(EMAIL,true).isEmpty() && db.nextCleanup(EMAIL,false).size()==8,
+                "enabling permanent mode later must preserve the older Trash authorization");
+            db.getWritableDatabase().execSQL("UPDATE item SET state=0 WHERE account=? AND state=2",new Object[]{EMAIL});
             b=db.reserve(EMAIL,now,32,c.getPackageName()); db.error(b,now);
             check(db.reserve(EMAIL,now,32,c.getPackageName())==null,"retry without backoff");
             b=db.reserve(EMAIL,now+6000,32,c.getPackageName());

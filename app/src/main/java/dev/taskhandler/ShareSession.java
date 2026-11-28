@@ -294,7 +294,7 @@ final class ShareSession {
         return uploadLabel(e.getContentDescription());
     }
     private boolean accountOnForm(AccessibilityNodeInfo root,AccessibilityNodeInfo spinner,boolean full) {
-        if (spinner!=null) return selectedEmail(spinner);
+        if (spinner!=null && selectedEmail(spinner)) return true;
         if (!full || !selectedEmail(root)) return false;
         AccessibilityNodeInfo email=node(root,"account_email");
         return email==null || selectedEmail(email);
@@ -333,7 +333,8 @@ final class ShareSession {
         AccessibilityNodeInfo root=service.getRootInActiveWindow();
         if (!owner(root)) { waiting="Waiting for ReVanced Photos to own the active window."; return; }
         AccessibilityNodeInfo spinner=node(root,"account_spinner"), count=node(root,"media_num_items"), button=node(root,"upload_button");
-        boolean nativeForm=window==root.getWindowId() && spinner!=null && count!=null && isButton(button) && ShareEvidence.fileCount(label(count).toString())==batch.items.size();
+        boolean nativeForm=window==root.getWindowId() && count!=null && isButton(button) &&
+            ShareEvidence.fileCount(label(count).toString())==batch.items.size() && spinner!=null && selectedEmail(spinner);
         AccessibilityNodeInfo cancel=nativeForm ? null : node(root,"cancel_button");
         if (!nativeForm && cancel==null) cancel=exact(root,cancelLabel,true);
         boolean fullForm=cancel!=null && exact(root,title,false)!=null;
@@ -346,7 +347,7 @@ final class ShareSession {
         if (button==null && fullForm) button=exact(root,upload,true);
         if (count==null && fullForm) count=exact(root,quantity,false);
         if (count==null) { lastGate=waiting="The accepted file count is not visible in the Photos form."; return; }
-        if (!accountOnForm(root,spinner,fullForm)) {
+        if (!nativeForm && !accountOnForm(root,spinner,fullForm)) {
             formChecked=false; lastGate=waiting="The saved account could not be verified on the Photos form."; return;
         }
         String visible=label(count).toString();
