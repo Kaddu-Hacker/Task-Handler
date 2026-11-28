@@ -23,7 +23,7 @@ public final class UpdateJob extends JobService {
     }
 
     static void schedule(Context c) {
-        if (!Access.prefs(c).contains("access")) return;
+        if (!"dev.taskhandler".equals(c.getPackageName())) return;
         JobScheduler scheduler = c.getSystemService(JobScheduler.class);
         if (scheduler.getPendingJob(PERIODIC) == null)
             scheduler.schedule(job(c, PERIODIC).setPeriodic(15 * 60_000L).build());
@@ -59,15 +59,6 @@ public final class UpdateJob extends JobService {
         Access.prefs(c).edit().putInt("notified", version).apply();
     }
 
-    static void disconnect(Context c) {
-        JobScheduler scheduler = c.getSystemService(JobScheduler.class);
-        for (int id : new int[]{PERIODIC, CHECK, FETCH}) scheduler.cancel(id);
-        Access.prefs(c).edit().clear().apply();
-        c.getSystemService(NotificationManager.class).cancel(NOTICE);
-        File[] old = c.getFilesDir().listFiles((dir, name) -> name.matches("update-[0-9]+\\.apk"));
-        if (old != null) for (File file : old) file.delete();
-    }
-
     @Override public boolean onStartJob(JobParameters p) {
         active.put(p.getJobId(), p);
         tasks.put(p.getJobId(), worker.submit(() -> {
@@ -84,15 +75,13 @@ public final class UpdateJob extends JobService {
 
     private boolean runJob(int jobId) {
         SharedPreferences prefs = Access.prefs(this);
-        String credential = prefs.getString("access", "");
-        if (credential.isEmpty()) return false;
+        if (!"dev.taskhandler".equals(getPackageName())) return false;
         int approved = prefs.getInt("approved", 0);
         boolean fetch = jobId == FETCH;
         if (fetch && approved == 0) return false;
         try {
-            String token = Access.token(this);
-            Release r = ReleaseClient.latest(token);
-            if (!current(credential)) return false;
+            Release r = ReleaseClient.latest();
+            if (Thread.currentThread().isInterrupted()) return false;
             long installed = ReleaseClient.installed(this);
             prefs.edit().putInt("latest", r.version).putLong("checked", System.currentTimeMillis())
                 .putString("status", r.version > installed ? "A newer signed APK is available." : "You’re running the latest release.").apply();
@@ -107,25 +96,21 @@ public final class UpdateJob extends JobService {
             }
             if (approved != r.version) throw new ReleaseClient.Rejected("A newer release is available. Review it before downloading.");
             prefs.edit().putString("status", "Downloading and verifying the APK…").apply();
-            ReleaseClient.download(this, token, r);
-            if (!current(credential) || prefs.getInt("approved", 0) != r.version) return false;
+            ReleaseClient.download(this, r);
+            if (Thread.currentThread().isInterrupted() || prefs.getInt("approved", 0) != r.version) return false;
             prefs.edit().putInt("ready", r.version).putString("status", "Verified and ready to install.").apply();
             notifyUser(this, "Task Handler update downloaded", "Tap to finish installation.", r.version, true);
             return false;
         } catch (Exception ex) {
-            if (!current(credential)) return false;
+            if (Thread.currentThread().isInterrupted()) return false;
             boolean retry = ex instanceof IOException && !(ex instanceof ReleaseClient.Rejected);
             String message = ex instanceof ReleaseClient.Rejected ? ex.getMessage() :
-                retry ? "Connection interrupted. Android will retry." : "Release check failed. Reconnect the repository and try again.";
+                retry ? "Connection interrupted. Android will retry." : "Release check failed. Try again later.";
             SharedPreferences.Editor edit = prefs.edit().putString("status", message);
             if (fetch && !retry) edit.remove("approved");
             edit.apply();
             return retry;
         }
-    }
-
-    private boolean current(String credential) {
-        return !Thread.currentThread().isInterrupted() && credential.equals(Access.prefs(this).getString("access", ""));
     }
 
     @Override public boolean onStopJob(JobParameters p) {

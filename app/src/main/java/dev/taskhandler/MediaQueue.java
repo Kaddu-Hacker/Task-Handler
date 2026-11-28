@@ -14,8 +14,8 @@ import java.util.concurrent.*;
 
 /** Durable inventory and receipts, scoped to one account and one exact set of source files. */
 final class MediaQueue extends SQLiteOpenHelper {
-    static final int QUEUED = 0, ACTIVE = 1, REPORTED = 2, REVIEW = 3, TRASHED = 4, HELD = 5, TRASHING = 6;
-    static final String RUN = "archiveOn", ACCOUNT = "archiveAccount", AFTER = "archiveCleanup",
+    static final int QUEUED = 0, ACTIVE = 1, REPORTED = 2, REVIEW = 3, TRASHED = 4, HELD = 5, TRASHING = 6, DELETED = 7;
+    static final String RUN = "archiveOn", ACCOUNT = "archiveAccount", AFTER = "archiveCleanup", PERMANENT = "deleteConfirmed",
         NOTE = "archiveNote", PENDING = "archivePending", SCANNED = "archiveScanned", TREES = "archiveTrees";
     static final long INTERVAL = TimeUnit.HOURS.toMillis(6);
     static final ExecutorService IO = Executors.newSingleThreadExecutor();
@@ -26,11 +26,11 @@ final class MediaQueue extends SQLiteOpenHelper {
         return instance;
     }
 
-    private MediaQueue(Context c) { super(c, "device-media.db", null, 2); setWriteAheadLoggingEnabled(true); }
+    private MediaQueue(Context c) { super(c, "device-media.db", null, 3); setWriteAheadLoggingEnabled(true); }
     @Override public void onCreate(SQLiteDatabase db) {
         db.execSQL("CREATE TABLE item(account TEXT NOT NULL,uri TEXT NOT NULL,fingerprint TEXT NOT NULL," +
             "priority INTEGER NOT NULL DEFAULT 0,taken INTEGER NOT NULL,kind TEXT NOT NULL,location TEXT,available INTEGER NOT NULL," +
-            "state INTEGER NOT NULL,batch TEXT,opened INTEGER NOT NULL DEFAULT 0,cap INTEGER NOT NULL DEFAULT 256,attempts INTEGER NOT NULL DEFAULT 0,due INTEGER NOT NULL DEFAULT 0,PRIMARY KEY(account,uri))");
+            "permanent_ok INTEGER NOT NULL DEFAULT 0,state INTEGER NOT NULL,batch TEXT,opened INTEGER NOT NULL DEFAULT 0,cap INTEGER NOT NULL DEFAULT 256,attempts INTEGER NOT NULL DEFAULT 0,due INTEGER NOT NULL DEFAULT 0,PRIMARY KEY(account,uri))");
         db.execSQL("CREATE INDEX todo ON item(account,available,state,taken)");
         db.execSQL("CREATE INDEX location ON item(account,available,location)");
         db.execSQL("CREATE INDEX batch_items ON item(batch)");
@@ -43,7 +43,10 @@ final class MediaQueue extends SQLiteOpenHelper {
             db.execSQL("UPDATE item SET state=5,batch=NULL WHERE state=6");
         }
     }
-    @Override public void onUpgrade(SQLiteDatabase db, int from, int to) { if (from<2) db.execSQL("ALTER TABLE item ADD COLUMN priority INTEGER NOT NULL DEFAULT 0"); }
+    @Override public void onUpgrade(SQLiteDatabase db, int from, int to) {
+        if (from<2) db.execSQL("ALTER TABLE item ADD COLUMN priority INTEGER NOT NULL DEFAULT 0");
+        if (from<3) db.execSQL("ALTER TABLE item ADD COLUMN permanent_ok INTEGER NOT NULL DEFAULT 0");
+    }
 
     static SharedPreferences prefs(Context c) { return CleanupService.prefs(c); }
     static boolean running(Context c) { return prefs(c).getBoolean(RUN, false); }
@@ -71,7 +74,7 @@ final class MediaQueue extends SQLiteOpenHelper {
         return new String[]{Manifest.permission.READ_EXTERNAL_STORAGE};
     }
 
-    private static final String UPDATE_ITEM = "UPDATE item SET state=CASE WHEN state=4 THEN 3 WHEN fingerprint=? THEN state WHEN state IN (1,6) THEN 3 ELSE 0 END," +
+    private static final String UPDATE_ITEM = "UPDATE item SET state=CASE WHEN state IN (4,7) THEN 3 WHEN fingerprint=? THEN state WHEN state IN (1,6) THEN 3 ELSE 0 END," +
         "batch=CASE WHEN fingerprint=? THEN batch ELSE NULL END,attempts=CASE WHEN fingerprint=?1 THEN attempts ELSE 0 END,due=CASE WHEN fingerprint=?1 THEN due ELSE 0 END,fingerprint=?,taken=?,kind=?,location=?,available=1 WHERE account=? AND uri=?";
     private static final String INSERT_ITEM = "INSERT INTO item(fingerprint,taken,kind,location,account,uri,available,state) VALUES(?,?,?,?,?,?,1,0)";
 
@@ -302,8 +305,8 @@ final class MediaQueue extends SQLiteOpenHelper {
     }
 
     int[] counts(String acct) {
-        int[] counts = new int[7];
-        try (Cursor rows=getReadableDatabase().rawQuery("SELECT state,COUNT(*) FROM item WHERE account=? AND (available=1 OR state=4) GROUP BY state",new String[]{acct})) {
+        int[] counts = new int[8];
+        try (Cursor rows=getReadableDatabase().rawQuery("SELECT state,COUNT(*) FROM item WHERE account=? AND (available=1 OR state IN (4,7)) GROUP BY state",new String[]{acct})) {
             while(rows.moveToNext()) counts[rows.getInt(0)]=rows.getInt(1);
         }
         return counts;
@@ -392,14 +395,14 @@ final class MediaQueue extends SQLiteOpenHelper {
     void opened(String token,long id,boolean original) {
         getWritableDatabase().execSQL("UPDATE item SET opened=MAX(opened,?) WHERE state=1 AND batch=? AND rowid=?",new Object[]{original ? 1 : 2,token,id});
     }
-    boolean confirm(Batch batch) {
+    boolean confirm(Batch batch,boolean permanent) {
         SQLiteDatabase db=getWritableDatabase();
         db.beginTransaction();
         try (Cursor row=db.rawQuery("SELECT COUNT(*),COUNT(CASE WHEN opened>0 THEN 1 END) FROM item WHERE state=1 AND batch=?",new String[]{batch.token})) {
             row.moveToFirst();
             boolean all = row.getInt(0)==batch.items.size() && row.getInt(1)==batch.items.size();
-            if (all) db.execSQL("UPDATE item SET state=CASE opened WHEN 1 THEN 2 ELSE 3 END,batch=NULL WHERE state=1 AND batch=?",
-                new Object[]{batch.token});
+            if (all) db.execSQL("UPDATE item SET state=CASE opened WHEN 1 THEN 2 ELSE 3 END,permanent_ok=?,batch=NULL WHERE state=1 AND batch=?",
+                new Object[]{permanent ? 1 : 0,batch.token});
             else finish(batch.token,REVIEW);
             db.setTransactionSuccessful();
             return all;
@@ -411,9 +414,9 @@ final class MediaQueue extends SQLiteOpenHelper {
                 new String[]{account})) { return row.moveToFirst() && !row.isNull(0) ? row.getLong(0) : Long.MAX_VALUE; }
     }
 
-    List<Item> nextCleanup(String account) {
+    List<Item> nextCleanup(String account,boolean permanentOnly) {
         try (Cursor row = getReadableDatabase().rawQuery("SELECT uri,kind,fingerprint,attempts,rowid FROM item WHERE account=? " +
-                "AND available=1 AND state=2 ORDER BY priority DESC,taken,uri LIMIT 128",new String[]{account})) {
+                "AND available=1 AND state=2 "+(permanentOnly ? "AND permanent_ok=1 " : "")+"ORDER BY priority DESC,taken,uri LIMIT 128",new String[]{account})) {
             ArrayList<Item> items = new ArrayList<>();
             while (row.moveToNext()) items.add(new Item(row));
             return items;

@@ -14,6 +14,11 @@ public final class ShareEvidenceTest {
         check(!ShareEvidence.buttonMatches("RETRY UPLOAD","Upload",java.util.Locale.ENGLISH),"different action");
         check(ShareEvidence.fileCount("१२ फ़ाइलें")==12,"per-app language in the verified file-count field");
         check(ShareEvidence.fileCount("3 / 12")==-1 && ShareEvidence.fileCount("100%")==-1,"progress must not match selected file count");
+        for (String message:new String[]{"UPLOAD COMPLETE!","Upload Successful","Upload  successful.","\u2068Upload complete\u2069"})
+            check(ShareEvidence.classify(message,"Terminé","Échec")==ShareEvidence.SUCCESS,"success wording "+message);
+        for (String message:new String[]{"Upload not complete","Upload successful for 3 of 9","Upload complete?","100%","Tap Upload","uploading"})
+            check(ShareEvidence.classify(message,"Terminé","Échec")==ShareEvidence.UNKNOWN,"ambiguous wording "+message);
+        check(ShareEvidence.classify("Échec","Terminé","Échec")==ShareEvidence.ERROR,"localized failure");
         ShareEvidence s=new ShareEvidence();
         message(s,TARGET,TOAST,"Upload complete",1); s.submit(5); s.returned(30);
         message(s,"com.google.android.apps.photos",TOAST,"Upload complete",25);

@@ -1,46 +1,56 @@
-# Task-Handler
+![Task Handler · Android photo and video backup · Made By Kaddu@Anshu](design/repository-header.svg)
 
-Lightweight native Android companion for `app.revanced.android.photos`, with signed updates from this private repository. Android 9 or later. No third-party runtime libraries.
+[**Download the latest APK**](https://github.com/Kaddu-Hacker/Task-Handler/releases/latest/download/task-handler.apk) · [Release history](https://github.com/Kaddu-Hacker/Task-Handler/releases) · [Builds and tests](https://github.com/Kaddu-Hacker/Task-Handler/actions/workflows/android.yml)
 
-## Back up the device in bulk
+## About
 
-Open **Open backup queue** and save the email displayed in ReVanced Photos. Enable Task Handler’s accessibility service. **Priority folders** searches the selected documents and subfolders first, then scans the full accessible media index across mounted volumes. **Device coverage** offers Android’s optional **All files access** on Android 11 and later for read-only discovery of image and video files in other shared folders. Android-protected private directories and recycle bins are excluded. Unindexed media without an Android Trash mapping stays on the device after upload. The dashboard shows actual collection counts, folders visited, entries checked and elapsed time. Folder enumeration uses an indeterminate indicator while the total is unknown.
+Task Handler is a lightweight Android companion that sends photos and videos from your phone or SD card to the account you select in ReVanced Photos. It can work through years of existing media, including shared folders missing from the gallery. The app uses Android's native APIs and ships with no third-party runtime libraries.
 
-Task Handler sends read-only URI grants directly to the upload activity in `app.revanced.android.photos`, version `7.84.0.948508402` (52052032), signed by the certificate from the supplied APK. The original Google Photos package is never a destination. The selected email and the localized **file count** must match the saved destination and submitted batch before automation presses **Upload**. The receiver chooses how to render its avatar. Task Handler waits while Photos loads the selected media and enables Upload. When Android declines the accessibility click, it can tap within the verified button’s on-screen bounds. A manual tap on that same verified button is also recognized. The sender does not force-close a slow upload screen.
+## Start a backup
 
-The first batch can contain 32 files of the same media type. Successful batches can grow to 256 within the serialized Android intent budget. If Photos rejects a batch, the queue backs off and tries smaller groups. An isolated file with three explicit failures is held for review. These are sender limits. Photos does not publish a fixed item maximum in this share screen.
+1. Install the signed **task-handler.apk** from Releases. Open **Backup → Open backup queue** and enter the email shown in the supported ReVanced Photos app.
+2. Grant access to your photos and videos and enable **Task Handler photo automation** in Android Accessibility. For folders outside the media library, open **Device coverage** and grant **All files access**. Choose **Priority folders** to put specific locations first.
+3. Open **Batch size** to choose Automatic or enter **1–256**. Automatic picks a new target between **35 and 125** for each reservation. Photos capacity, Android's share limit, retries and the number of remaining files can make a batch smaller.
+4. Choose **After a confirmed upload**, then **Start backup**. The dashboard shows scanned entries, folders visited and the latest upload result.
 
-On Android 13 and later, enable notifications for the ReVanced package in **Photos completion messages**. Android can suppress a background result toast when that package has notifications disabled. The last observed batch result remains visible in the queue.
+| Cleanup setting | What happens to a confirmed local original |
+| --- | --- |
+| Keep on device | The local file stays where it is. |
+| Move to Android Trash | Android moves eligible files to its recoverable Trash. This is the default. |
+| Permanently delete | After a one-time opt-in, Android deletes eligible originals confirmed under this setting. They skip Trash. Earlier confirmations retain their Trash treatment. |
 
-A completion requires the package-scoped **Upload complete** message for the active share, the return of its activity, and a recorded read grant opened by Photos for every file. In the inspected build, the upload task iterates the accepted URI list, collects the uploaded media keys internally, and signals success on finishing that loop. When Photos returns early, the companion keeps the batch’s read grants valid for up to two minutes to receive the package-attributed result. It revokes the grants when the batch settles. The companion sees the batch response. It cannot retrieve those internal media keys or query the cloud library. On Android 14 and later the optional visual button reader matches the localized Upload label beside Cancel in the verified Photos window. Only the button strip is processed on-device. A recognized progress dialog can attest a manual submission when Android omits its click event. A progress bar alone never authorizes cleanup.
+## How Task Handler checks a batch
 
-Missing messages, unread members, interruptions and conflicting outcomes hold the affected originals. The remaining queue continues. After an unresolved batch, later standalone pop-ups may be ambiguous; only results bound to the current Photos window qualify for cleanup until the owner confirms all earlier transfers have finished. The dashboard records the last failed check. The device scan also inspects short headers of extensionless or unknown-format files, includes thumbnail folders, and reports per-volume coverage.
+The destination is the signed **app.revanced.android.photos** build **7.84.0.948508402** (52052032). Task Handler checks the saved account, the accepted file count and the Upload control before tapping. Android 14 and later also offer an optional on-device reader for a visually rendered Upload button.
 
-With **Move confirmed local files to Trash automatically** enabled, **Cleanup permission** opens Android's media-management settings for Task Handler. On Android 12 and later, this access supports moving confirmed batches to the system Trash without approval per file. Before requesting Trash, the app checks the item's identity, size, modification metadata and, for MediaStore items, generation. The sender requests original media bytes. When Android supplies a redacted copy, the local original stays in review. Android completes the trash request. Trash is recoverable until the device expires or empties it. Unavailable or changed sources and documents without a corresponding Android media URI are held. The separate **Photos cleanup permission** applies to the optional **Daily Photos cleanup** action.
+Task Handler watches for **Upload complete**, **Upload successful**, the receiver's localized completion text and explicit errors. It reads Android toast events, announcements and visible messages in the upload window, including short-lived pop-ups. The receiver must open every shared file and return from the upload screen. The app rechecks each local original before requesting cleanup. This is a batch report from Photos. The companion has no access to individual cloud receipts.
 
-A persisted Android job revisits the media index about every six hours. **Scan again** includes new items immediately. When pending work exists, the accessibility service can resume from an unlocked Home screen. ReVanced Photos controls transfers already in progress. Starting another share or cleanup requires an unlocked interactive screen. **Photos background backup** opens the selected app's own backup settings for device folders. Android may defer scheduled work.
+Missing, conflicting or unattributed messages keep the originals on the phone and let the remaining queue continue. After an unresolved transfer, **Review unresolved upload tracking** explains how to resume standalone toast attribution once earlier transfers finish. **Retry held items** requeues eligible items. Changed originals, redacted reads and files without an Android media cleanup destination stay on the device.
 
-[Editable Android design](https://www.figma.com/design/FmKw5vnLQEDb3OyVWuJ6T2?node-id=8-22) · [Android media-management access](https://developer.android.com/training/data-storage/shared/media#media-management-permission)
+## Device support
 
-## Signed releases
+| Feature | Availability |
+| --- | --- |
+| Bulk backup | Android 9 or later with the supported Photos build. New shares and cleanup need an unlocked interactive screen. Photos manages transfers already in progress. |
+| Device-wide shared folder discovery | Optional on Android 11 and later. Includes mounted shared storage, hidden media folders and recognizable extensionless media. Android restricts access to private app storage. |
+| Automatic local cleanup | Android 12 and later with media-management access. Android handles the cleanup request and may show a system prompt. |
+| Background scanning | Android schedules rescans about every six hours. The queue can resume from the unlocked Home screen. |
+| Completion pop-ups | On Android 13 and later, **Photos completion messages** opens the notification settings for the correct Photos package. |
 
-GitHub Actions uses the configured `ANDROID_SIGNING_BUNDLE` repository secret. The public certificate fingerprint is recorded in `signing-cert.sha256`. Removing this secret without a backup can prevent future in-place updates. The recovery helper accepts the original matching keystore. Anyone with authority to change release workflows can affect how signing credentials are used.
+## App updates
 
-Pushes to `main` publish a signed production APK in [Releases](https://github.com/Kaddu-Hacker/Task-Handler/releases). The workflow requires the permanent Actions signing secret and checks the certificate against `signing-cert.sha256`. Pull-request previews are disposable test artifacts. The first production install uses `dev.taskhandler` alongside the old `dev.taskhandler.preview`. Pause the old preview and grant the production app its own permissions. Subsequent production versions update in place.
+Production builds check public GitHub Releases without an account or access token. Allow update notifications, approve a version in **Updates**, and follow Android's installer. The app checks the asset size, SHA-256 digest, package name, version and signing certificate before installation. Android schedules background checks about every 15 minutes and may defer them. A private repository requires a signed-in browser to download its releases.
 
-## Enable updates on the phone
+## Build and verify
 
-1. Install the first signed APK from this private repository's **Releases** page.
-2. In Task Handler, open **Updates → Connect repository**. Enter a fine-grained GitHub token for **Kaddu-Hacker/Task-Handler** with **Contents: Read-only**. The app stores the credential using Android Keystore. Never commit a token.
-3. Allow notifications. Task Handler schedules network-constrained checks about every 15 minutes and checks after opening if due. Android may defer checks during Doze, after a force stop, or under vendor battery restrictions.
-4. Tap **Download** to approve a version. The app verifies the release asset's size and SHA-256, package name, increasing version code, and signing certificate. Android may request permission to install apps from this source and will display its installer. A completed background download posts a notification to finish installation.
-
-## Local build
-
-With JDK 21, Android SDK platform 35, Build Tools 35.0.0 and zip installed:
+The build uses JDK 21, Android SDK Platform 35, Build Tools 35.0.0 and zip. It calls the Android SDK tools directly.
 
 ```sh
 bash scripts/build.sh preview 1
 ```
 
-For a release build, set `SIGNING_KEYSTORE` and `STORE_PASSWORD` in your environment, then run `bash scripts/build.sh release <version-code>`. Output is under `build/<mode>/task-handler.apk`. The build uses the Android SDK compilers directly. It requires no Gradle daemon or dependency resolution.
+The preview APK is written to `build/preview/task-handler.apk`. It uses a separate package from production. Pull requests build a preview and run the backup workflow on an Android 15 emulator with synthetic media.
+
+Pushes to `main` publish a production APK to Releases. The workflow loads the permanent signer from the encrypted `ANDROID_SIGNING_BUNDLE` secret and checks it against [signing-cert.sha256](signing-cert.sha256). To build locally with the same signer, set `SIGNING_KEYSTORE` and `STORE_PASSWORD`, then run `bash scripts/build.sh release <version-code>`.
+
+[Android interface design](https://www.figma.com/design/FmKw5vnLQEDb3OyVWuJ6T2?node-id=8-22) · [Android media-management access](https://developer.android.com/training/data-storage/shared/media#media-management-permission)

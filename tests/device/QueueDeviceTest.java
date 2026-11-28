@@ -74,6 +74,11 @@ public final class QueueDeviceTest extends Activity {
         try {
             Context c=getApplicationContext();
             checkButtonReader();
+            for (int i=0;i<1000;i++) {
+                int size=ArchiveActivity.batchTarget(0);
+                check(size>=35 && size<=125,"automatic range");
+            }
+            for (int size:new int[]{1,35,110,125,256}) check(ArchiveActivity.batchTarget(size)==size,"custom batch size");
             MediaQueue.prefs(c).edit().putBoolean("visualUpload",true).commit();
             MediaQueue db=MediaQueue.get(c); db.scan(c,EMAIL);
             int[] initial=db.counts(EMAIL); check(initial[0]==10,"expected 8 old photos and 2 videos, found "+Arrays.toString(initial));
@@ -85,7 +90,8 @@ public final class QueueDeviceTest extends Activity {
             check(b.share().getClipData().getItemCount()==8,"missing grants");
             check(db.reserve(EMAIL,now,32,c.getPackageName())==null,"overlapping uploads");
             for (int i=0;i<7;i++) db.opened(b.token,b.items.get(i).id,true);
-            check(!db.confirm(b) && db.counts(EMAIL)[3]==8,"partial reads marked confirmed");
+            check(!db.confirm(b,true) && db.counts(EMAIL)[3]==8,"partial reads marked confirmed");
+            check(db.nextCleanup(EMAIL,true).isEmpty(),"partial batch cannot be deleted");
             db.retry(EMAIL); check(db.counts("other@example.invalid")[0]==0,"cross-account records");
             b=db.reserve(EMAIL,now,32,c.getPackageName()); db.error(b,now);
             check(db.reserve(EMAIL,now,32,c.getPackageName())==null,"retry without backoff");
@@ -159,7 +165,25 @@ public final class QueueDeviceTest extends Activity {
             }
             check(MediaQueue.running(c) && ShareSession.fenced(c) && after[MediaQueue.REVIEW]==1 && after[MediaQueue.HELD]==3 &&
                 after[MediaQueue.TRASHED]==10 && photo.isFile() && next.isFile(),"missing result must preserve originals and allow next window-confirmed upload: "+Arrays.toString(after));
-            result("Bulk device checks passed: screenshot button crop, visual-only Upload control, missing receipt continues queue, isolated window receipt, 24 nested levels, hidden album, old extensionless media, delayed Upload button, automated gesture, user click, late receipt, split retry and Android Trash.");
+            MediaQueue.prefs(c).edit().putBoolean(MediaQueue.PERMANENT,true).commit();
+            ContentValues values=new ContentValues();
+            values.put("_display_name","permanent-fixture.png"); values.put("mime_type","image/png"); values.put("is_pending",1);
+            Uri disposable=c.getContentResolver().insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI,values);
+            try (java.io.OutputStream out=c.getContentResolver().openOutputStream(disposable)) {
+                android.graphics.Bitmap pixel=android.graphics.Bitmap.createBitmap(1,1,android.graphics.Bitmap.Config.ARGB_8888);
+                check(pixel.compress(android.graphics.Bitmap.CompressFormat.PNG,100,out),"create disposable photo"); pixel.recycle();
+            }
+            values.clear(); values.put("is_pending",0); c.getContentResolver().update(disposable,values,null,null);
+            db.scan(c,EMAIL); MediaQueue.prefs(c).edit().putBoolean(MediaQueue.PENDING,true).commit();
+            runOnUiThread(ArchiveActivity::changed);
+            limit=SystemClock.elapsedRealtime()+35000;
+            while (db.counts(EMAIL)[MediaQueue.DELETED]!=1 && SystemClock.elapsedRealtime()<limit) SystemClock.sleep(200);
+            check(db.counts(EMAIL)[MediaQueue.DELETED]==1,"permanent cleanup did not finish: "+MediaQueue.prefs(c).getString("receiptSummary",""));
+            args.putInt(MediaStore.QUERY_ARG_MATCH_TRASHED,MediaStore.MATCH_INCLUDE);
+            try (Cursor rows=c.getContentResolver().query(disposable,new String[]{"_id"},args,null)) {
+                check(rows!=null && rows.getCount()==0,"permanently deleted fixture still present including Trash");
+            }
+            result("Bulk device checks passed: screenshot button crop, visual-only Upload control, missing receipt continues queue, isolated window receipt, 24 nested levels, hidden album, old extensionless media, delayed Upload button, automated gesture, user click, late receipt, split retry, transient Upload Successful, Android Trash and permanent deletion.");
 
         } catch(Throwable t) {
             result(android.util.Log.getStackTraceString(t));

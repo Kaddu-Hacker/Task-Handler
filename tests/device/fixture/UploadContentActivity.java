@@ -99,7 +99,7 @@ public final class UploadContentActivity extends Activity {
                              InputStream in=getContentResolver().openInputStream(uri)) {
                             if (row==null || !row.moveToFirst() || in==null) throw new IOException("missing original");
                             silent|="old-camera".equals(row.getString(0));
-                            inline|="next-window.mp4".equals(row.getString(0));
+                            inline|="next-window.mp4".equals(row.getString(0)) || "permanent-fixture.png".equals(row.getString(0));
                             byte[] buffer=new byte[1024]; int n; long size=0;
                             while ((n=in.read(buffer))!=-1) size+=n;
                             if (size==0) throw new IOException("empty original");
@@ -115,8 +115,11 @@ public final class UploadContentActivity extends Activity {
                 runOnUiThread(() -> {
                     if (noPopup) { finish(); return; }
                     if (ownWindow) {
-                        TextView message=new TextView(this); message.setText(msg); layout.addView(message);
-                        new android.os.Handler(getMainLooper()).postDelayed(this::finish,1600); return;
+                        TextView message=new TextView(this);
+                        message.setText("Upload Successful!"); message.setGravity(android.view.Gravity.BOTTOM);
+                        layout.addView(message,new LinearLayout.LayoutParams(-1,0,1));
+                        message.announceForAccessibility("Upload Successful!");
+                        new android.os.Handler(getMainLooper()).postDelayed(this::finish,200); return;
                     }
                     Log.i("SimulatedPhotos","Reporting test result: "+getString(msg));
                     Toast.makeText(getApplicationContext(),msg,Toast.LENGTH_SHORT).show();
