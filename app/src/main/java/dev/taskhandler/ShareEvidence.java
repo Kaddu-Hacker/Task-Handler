@@ -45,8 +45,8 @@ final class ShareEvidence {
         return "android.widget.Toast".equals(name) || "android.widget.Toast$TN".equals(name) ||
             name.endsWith(".ToastView") || name.endsWith(".ToastPresenter");
     }
-    void toast(String pkg, String type, String text, String success, String error, long time) {
-        if (!CleanupService.PHOTOS.equals(pkg) || !toastClass(type)) return;
+    void toast(String pkg, String type, String text, String success, String error, long time,boolean allowStandalone) {
+        if (!allowStandalone || !CleanupService.PHOTOS.equals(pkg) || !toastClass(type)) return;
         // Binder may deliver the visible toast before the button's click event. Attach it only after
         // the actual click timestamp, batch return and reporting package have all been checked.
         message(text,success,error,time);

@@ -155,7 +155,9 @@ public final class ArchiveActivity extends Activity {
         if (hasReceipt) {
             String when=java.text.DateFormat.getDateTimeInstance(java.text.DateFormat.SHORT,java.text.DateFormat.SHORT)
                 .format(new java.util.Date(prefs.getLong("receiptTime",0)));
-            receiptText.setText("Last upload result  ·  "+when+"\n"+prefs.getString("receiptSummary",""));
+            String checks=prefs.getString("receiptChecks","");
+            receiptText.setText("Last upload result  ·  "+when+"\n"+prefs.getString("receiptSummary","")+
+                (checks.isEmpty()?"":"\n"+checks));
         }
         notificationText.setText(photosMessagesAllowed() ? "Notification settings for ReVanced Photos." :
             "Notifications are disabled for ReVanced Photos. Android can suppress its upload result after the screen closes.");

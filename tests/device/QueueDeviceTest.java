@@ -146,7 +146,20 @@ public final class QueueDeviceTest extends Activity {
                 check(MediaQueue.unchanged(c,item) && MediaQueue.trashUri(c,item)==null,"raw media fingerprint and Trash boundary");
             }
             check(MediaQueue.prefs(c).contains("receiptTime") && MediaQueue.prefs(c).getString("receiptAccount","").equals(EMAIL),"last upload result is missing");
-            result("Bulk device checks passed: 24 nested levels, hidden album, old extensionless media, delayed Upload button, automated gesture, user click, late receipt, split retry and Android Trash.");
+            java.io.File next=new java.io.File(archive,"next-window.mp4");
+            try (java.io.OutputStream out=new java.io.FileOutputStream(next)) { out.write(new byte[]{0,0,0,12,102,116,121,112,105,115,111,109}); }
+            check(photo.setLastModified(1262304000000L),"set fixture order");
+            db.scan(c,EMAIL);
+            MediaQueue.prefs(c).edit().putBoolean(MediaQueue.PENDING,true).commit();
+            runOnUiThread(ArchiveActivity::changed);
+            long limit=SystemClock.elapsedRealtime()+170000;
+            int[] after=db.counts(EMAIL);
+            while ((after[MediaQueue.REVIEW]!=1 || after[MediaQueue.HELD]!=3) && SystemClock.elapsedRealtime()<limit) {
+                SystemClock.sleep(400); after=db.counts(EMAIL);
+            }
+            check(MediaQueue.running(c) && ShareSession.fenced(c) && after[MediaQueue.REVIEW]==1 && after[MediaQueue.HELD]==3 &&
+                after[MediaQueue.TRASHED]==10 && photo.isFile() && next.isFile(),"missing result must preserve originals and allow next window-confirmed upload: "+Arrays.toString(after));
+            result("Bulk device checks passed: screenshot button crop, visual-only Upload control, missing receipt continues queue, isolated window receipt, 24 nested levels, hidden album, old extensionless media, delayed Upload button, automated gesture, user click, late receipt, split retry and Android Trash.");
 
         } catch(Throwable t) {
             result(android.util.Log.getStackTraceString(t));

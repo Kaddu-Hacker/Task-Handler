@@ -50,12 +50,13 @@ final class VisualButton {
     static Point locate(Bitmap band,Rect cancel,String upload,String cancelText,Locale locale) {
         if (cancel.width()<12 || cancel.height()<10 || cancel.top<0 || cancel.bottom>band.getHeight()) return null;
         int y=cancel.top+cancel.height()/4, width=band.getWidth();
+        int cancelColor=band.getPixel(cancel.centerX(),Math.max(cancel.top,cancel.top+cancel.height()/6));
         Point match=null;
         for (int x=0;x<width;) {
             int begin=x,bg=band.getPixel(x++,y);
             while (x<width && diff(bg,band.getPixel(x,y))<20) x++;
             int len=x-begin;
-            if (len<cancel.width()*0.45 || len>cancel.width()*2.15 || begin<cancel.right && x>cancel.left) continue;
+            if (diff(cancelColor,bg)>38 || len<cancel.width()*0.45 || len>cancel.width()*2.15 || begin<cancel.right && x>cancel.left) continue;
             Rect box=new Rect(begin+len/10,cancel.top+cancel.height()/7,x-len/10,cancel.bottom-cancel.height()/7);
             if (box.isEmpty()) continue;
             Rect letters=ink(band,box,bg);

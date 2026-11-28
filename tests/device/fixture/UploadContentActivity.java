@@ -90,7 +90,7 @@ public final class UploadContentActivity extends Activity {
             button.setEnabled(false);
             if (early) { startForegroundService(new Intent(this,TransferService.class)); getPreferences(0).edit().putBoolean("early",true).commit(); finish(); }
             new Thread(() -> {
-                boolean success=true;
+                boolean success=true, silent=false, inline=false;
                 try {
                     if (early) android.os.SystemClock.sleep(9500);
                     Log.i("SimulatedPhotos","Opening "+uris.size()+" test files, delayed="+early);
@@ -98,6 +98,8 @@ public final class UploadContentActivity extends Activity {
                         try (android.database.Cursor row=getContentResolver().query(uri,new String[]{"_display_name"},null,null,null);
                              InputStream in=getContentResolver().openInputStream(uri)) {
                             if (row==null || !row.moveToFirst() || in==null) throw new IOException("missing original");
+                            silent|="old-camera".equals(row.getString(0));
+                            inline|="next-window.mp4".equals(row.getString(0));
                             byte[] buffer=new byte[1024]; int n; long size=0;
                             while ((n=in.read(buffer))!=-1) size+=n;
                             if (size==0) throw new IOException("empty original");
@@ -109,7 +111,13 @@ public final class UploadContentActivity extends Activity {
                     }
                 } catch(Exception e) { Log.e("SimulatedPhotos","read failed",e); success=false; }
                 int msg=success ? R.string.photos_uploadtoalbum_upload_complete : R.string.photos_uploadtoalbum_upload_error;
+                final boolean noPopup=silent,ownWindow=inline;
                 runOnUiThread(() -> {
+                    if (noPopup) { finish(); return; }
+                    if (ownWindow) {
+                        TextView message=new TextView(this); message.setText(msg); layout.addView(message);
+                        new android.os.Handler(getMainLooper()).postDelayed(this::finish,1600); return;
+                    }
                     Log.i("SimulatedPhotos","Reporting test result: "+getString(msg));
                     Toast.makeText(getApplicationContext(),msg,Toast.LENGTH_SHORT).show();
                     if (early) stopService(new Intent(this,TransferService.class)); else finish();

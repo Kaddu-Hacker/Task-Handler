@@ -3,7 +3,7 @@ package dev.taskhandler;
 public final class ShareEvidenceTest {
     static final String TARGET = "app.revanced.android.photos", TOAST = "android.widget.Toast";
     static void check(boolean condition,String note) { if (!condition) throw new AssertionError(note); }
-    static void message(ShareEvidence s,String pkg,String type,String text,long t) { s.toast(pkg,type,text,"Upload complete","Error, could not upload media",t); }
+    static void message(ShareEvidence s,String pkg,String type,String text,long t) { s.toast(pkg,type,text,"Upload complete","Error, could not upload media",t,true); }
     public static void main(String[] args) {
         check(ShareEvidence.accountMatches("archive@example.invalid","ARCHIVE@example.invalid"),"saved account");
         check(!ShareEvidence.accountMatches("archive@example.invalid","other@example.invalid"),"different account");
@@ -34,6 +34,11 @@ public final class ShareEvidenceTest {
         s=new ShareEvidence(); message(s,TARGET,TOAST,"Upload complete",105); s.returned(110);
         check(s.outcome()==0,"toast with no attributable click");
         s.submit(100); check(s.outcome()==1,"out-of-order delivery of verified click and toast");
+        s=new ShareEvidence(); s.submit(12); s.returned(36);
+        s.toast(TARGET,"android.widget.Toast$TN","Upload complete","Upload complete","Error",35,false);
+        check(s.outcome()==0,"an unbound receipt after an unresolved batch must keep originals");
+        s.message("Upload complete","Upload complete","Error",35);
+        check(s.outcome()==1,"a receipt on the verified current upload window remains usable");
         System.out.println("Bulk share evidence checks passed.");
     }
 }

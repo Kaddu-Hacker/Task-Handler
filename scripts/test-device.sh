@@ -68,7 +68,7 @@ adb shell am start -W -n "$app/dev.taskhandler.QueueDeviceTest"
 adb shell appops set "$app" ACCESS_RESTRICTED_SETTINGS allow || true
 adb shell settings put secure enabled_accessibility_services "$app/dev.taskhandler.CleanupService"
 adb shell settings put secure accessibility_enabled 1
-for attempt in {1..115}; do
+for attempt in {1..210}; do
     if adb shell run-as "$app" cat files/device-result.txt > "$work/test.log" 2>/dev/null; then break; fi
     sleep 2
 done
