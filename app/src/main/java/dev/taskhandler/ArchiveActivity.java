@@ -18,7 +18,7 @@ import java.util.*;
 public final class ArchiveActivity extends Activity {
     static final String AUTO = "dev.taskhandler.ARCHIVE_AUTO";
     private static final int PERMS=10, SHARE=11, FOLDER=12, TRASH=13;
-    private static final int PINE=0xff173c35, INK=0xff152e2a, MINT=0xffc7f2db, PAPER=0xfff4f7f2;
+    private static final int PINE=0xff182b49, INK=0xff17253c, MINT=0xff9ee6c5, PAPER=0xfff3f5f9;
     private static ArchiveActivity front;
     private final Handler ui = new Handler(Looper.getMainLooper());
     private final Runnable next = this::pump;
@@ -27,6 +27,31 @@ public final class ArchiveActivity extends Activity {
     private boolean busy, visible, scanning, wantsStart, serviceRequested, auto, hadFocus;
     private TextView status, counts, accountText, cleanupText, accessText, deepText, foldersText;
     private Button primary;
+    private ProgressBar scanBar;
+    private TextView scanDetail,coverageText;
+    private final Runnable renderProgress=new Runnable() {
+        @Override public void run() {
+            if (!visible) return;
+            ScanProgress.Sample sample=ScanProgress.latest;
+            boolean active=scanning || sample!=null;
+            scanBar.setVisibility(active ? View.VISIBLE : View.GONE);
+            scanDetail.setVisibility(active ? View.VISIBLE : View.GONE);
+            counts.setVisibility(active ? View.GONE : View.VISIBLE);
+            if (active) {
+                status.setText(sample==null ? "Opening media library…" : sample.phase);
+                boolean measured=sample!=null && sample.total>0;
+                scanBar.setIndeterminate(!measured);
+                if (measured) { scanBar.setMax(sample.total); scanBar.setProgress(sample.position); }
+                if (sample==null) scanDetail.setText("Waiting for Android storage");
+                else {
+                    long sec=(SystemClock.elapsedRealtime()-sample.start)/1000;
+                    scanDetail.setText((measured ? sample.position+" of "+sample.total+" collection entries\n" : "")+
+                        sample.folders+" folders visited  ·  "+sample.checked+" entries checked  ·  "+sec+"s");
+                }
+            }
+            ui.postDelayed(this,300);
+        }
+    };
     private CheckBox cleanup;
     private long readRequest;
 
@@ -49,9 +74,9 @@ public final class ArchiveActivity extends Activity {
         out.putString("share",shareToken); out.putString("trash",trashToken);
         out.putBoolean("start",wantsStart); out.putBoolean("settings",serviceRequested); out.putBoolean("auto",auto);
     }
-    @Override public void onResume() { super.onResume(); front=this; visible=true; refresh(); later(500); }
+    @Override public void onResume() { super.onResume(); front=this; visible=true; refresh(); ui.removeCallbacks(renderProgress); renderProgress.run(); later(500); }
     @Override public void onPause() {
-        visible=false; if (front==this) front=null; ui.removeCallbacks(next); super.onPause();
+        visible=false; ui.removeCallbacks(renderProgress); if (front==this) front=null; ui.removeCallbacks(next); super.onPause();
     }
     @Override public void onWindowFocusChanged(boolean focus) {
         super.onWindowFocusChanged(focus); hadFocus=focus;
@@ -75,25 +100,32 @@ public final class ArchiveActivity extends Activity {
         ImageView logo=new ImageView(this); logo.setImageResource(R.drawable.ic_task); nav.addView(logo,dp(34),dp(34));
         TextView brand=label("  Task Handler",20,INK,true); nav.addView(brand,new LinearLayout.LayoutParams(0,-2,1));
         nav.addView(button("Back",PAPER,INK,this::onBackPressed));
-        add(page,label("Device backup queue",32,INK,true),26);
+        add(page,label("Device backup",32,INK,true),26);
         LinearLayout hero=panel(PINE); add(page,hero,18);
-        add(hero,label("LOCAL MEDIA",12,MINT,true),0);
+        add(hero,label("BACKUP ACTIVITY",12,MINT,true),0);
         status=label("",23,-1,true); add(hero,status,12);
-        counts=label("",15,0xffd6e5dd,false); add(hero,counts,10);
+        scanBar=new ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal);
+        scanBar.setProgressTintList(android.content.res.ColorStateList.valueOf(MINT));
+        scanBar.setIndeterminateTintList(android.content.res.ColorStateList.valueOf(MINT));
+        add(hero,scanBar,16);
+        scanDetail=label("",14,0xffe4edfa,false); add(hero,scanDetail,6);
+        counts=label("",15,0xffe4edfa,false); add(hero,counts,10);
         primary=button("Start backup",MINT,PINE,() -> { if (MediaQueue.running(this)) pause(); else { wantsStart=true; serviceRequested=false; setup(); } });
         add(hero,primary,18);
-        add(page,label("Queue settings",22,INK,true),28);
+        add(page,label("Scan & destination",22,INK,true),28);
         LinearLayout settings=panel(-1); add(page,settings,12);
+        deepText=row(settings,"Priority folders",this::pickFolder);
+        coverageText=row(settings,"Device coverage",this::storageAccess);
         accountText=row(settings,"Upload account",() -> account(false));
         accessText=row(settings,"Media access",this::requestMedia);
-        deepText=row(settings,"Deep scan folders",this::pickFolder);
-        foldersText=row(settings,"Included folders",this::folders);
+        foldersText=row(settings,"Manage priority folders",this::folders);
         cleanupText=row(settings,"Cleanup permission",() -> manageMedia(this,getPackageName()));
         cleanup=new CheckBox(this); cleanup.setText("Move confirmed local files to Trash automatically");
         cleanup.setChecked(prefs.getBoolean(MediaQueue.AFTER,true)); add(settings,cleanup,9);
         cleanup.setOnCheckedChangeListener((b,v) -> { prefs.edit().putBoolean(MediaQueue.AFTER,v).apply(); refresh(); later(300); });
         add(page,button("Scan again",MINT,PINE,() -> { if (MediaQueue.running(this)) scan(); else { wantsStart=true; setup(); } }),15);
         add(page,button("Retry held items",PAPER,PINE,this::retry),5);
+        add(page,label("Made By Kaddu@Anshu",13,0xff52637b,true),26);
         setContentView(scroll);
     }
     private void refresh() {
@@ -106,15 +138,17 @@ public final class ArchiveActivity extends Activity {
         accessText.setText(MediaQueue.full(this) ? "All shared photos and videos, including older files." :
             MediaQueue.readable(this) ? "Limited access. Tap to include more photos and videos." : "Allow access to photos and videos on this device.");
         int n=prefs.getStringSet(MediaQueue.TREES,Collections.emptySet()).size();
-        foldersText.setText(n==0 ? "No additional folders selected." : n+" folder grants. Tap to manage.");
+        foldersText.setText(n==0 ? "No priority folders selected." : n+" selected. Tap to manage.");
+        deepText.setText("Choose a folder to scan first. Its subfolders are included.");
+        String scope=SharedMedia.allowed() ? "Shared phone storage and mounted SD cards" :
+            Build.VERSION.SDK_INT>=30 ? "Android media library. Tap for all shared folders." : "Android media library and selected folders";
         long oldest=prefs.getLong("oldestMedia",0);
         int failed=prefs.getInt("unreadableFolders",0);
-        deepText.setText(prefs.contains(MediaQueue.SCANNED) ?
-            prefs.getInt("scanVolumes",0)+" media volumes · "+prefs.getInt("scanFolders",0)+" granted folders and subfolders visited · "+
+        coverageText.setText(scope+(prefs.contains(MediaQueue.SCANNED) ? "\n"+
+            prefs.getInt("scanVolumes",0)+" media volumes · "+prefs.getInt("scanFolders",0)+" folders visited · "+
             prefs.getInt("scanExtra",0)+" additional files"+
             (oldest>0 ? "\nOldest file: "+android.text.format.DateFormat.getDateFormat(this).format(oldest) : "")+
-            (failed>0 ? "\n"+failed+" folders unavailable." : "")+"\nAdd a parent folder or SD-card folder." :
-            "Add a parent folder to search all its readable subfolders, including older albums.");
+            (failed>0 ? "\n"+failed+" folders unavailable." : "") : ""));
         cleanupText.setText(Build.VERSION.SDK_INT<31 ? "Android media-management access requires Android 12 or later." :
             canTrash() ? "Task Handler has media-management access." : "Allow Task Handler to move confirmed batches to the Android Trash without repeated approval.");
         if (account.isEmpty()) { counts.setText("Old photos and videos are included. Files are sent in batches."); return; }
@@ -147,19 +181,29 @@ public final class ArchiveActivity extends Activity {
             wantsStart=start; d.dismiss(); refresh(); if (start) later(300);
         })); d.show();
     }
+    private void storageAccess() {
+        if (Build.VERSION.SDK_INT>=30) {
+            try { startActivity(new Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,Uri.parse("package:"+getPackageName()))); return; }
+            catch (ActivityNotFoundException | SecurityException unavailable) {
+                try { startActivity(new Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION)); return; }
+                catch (ActivityNotFoundException | SecurityException ignored) {}
+            }
+        }
+        requestMedia();
+    }
     private void requestMedia() { requestPermissions(MediaQueue.permissions(),PERMS); }
     private void setup() {
         if (!wantsStart || !visible) return;
         if (MediaQueue.account(this).isEmpty()) { account(true); return; }
         if (CleanupService.verifiedResources(this)==null) { wantsStart=false; info("Photos build unavailable","Device backup requires the supplied signed build of app.revanced.android.photos, version 7.84.0.948508402."); return; }
-        if (!prefs.getBoolean("explainedDeepFolders",false) && prefs.getStringSet(MediaQueue.TREES,Collections.emptySet()).isEmpty()) {
-            prefs.edit().putBoolean("explainedDeepFolders",true).apply();
-            new AlertDialog.Builder(this).setTitle("Include older media outside the gallery")
-                .setMessage("Choose an archive folder on internal storage or your SD card. Task Handler will search every readable subfolder whenever it scans. You can add more folders later.")
-                .setPositiveButton("Choose a folder",(d,w) -> pickFolder()).setNegativeButton("Use media library",(d,w) -> later(350))
+        if (Build.VERSION.SDK_INT>=30 && !SharedMedia.allowed() && !prefs.getBoolean("explainedSharedCoverage",false)) {
+            prefs.edit().putBoolean("explainedSharedCoverage",true).apply();
+            new AlertDialog.Builder(this).setTitle("Search all shared folders")
+                .setMessage("Android’s All files access grants read and write access to shared storage. Task Handler uses it to search for photos and videos outside the gallery, including on mounted SD cards. Cleanup uses Android Trash after upload confirmation.")
+                .setPositiveButton("Open storage access",(d,w) -> storageAccess()).setNegativeButton("Use media library",(d,w) -> later(350))
                 .setOnCancelListener(d -> wantsStart=false).show(); return;
         }
-        if (!MediaQueue.readable(this) && prefs.getStringSet(MediaQueue.TREES,Collections.emptySet()).isEmpty()) { requestMedia(); return; }
+        if (!SharedMedia.allowed() && !MediaQueue.readable(this) && prefs.getStringSet(MediaQueue.TREES,Collections.emptySet()).isEmpty()) { requestMedia(); return; }
         if (MediaQueue.readable(this) && !MediaQueue.full(this) && !prefs.getBoolean("explainedPartialLibrary",false)) {
             prefs.edit().putBoolean("explainedPartialLibrary",true).apply();
             new AlertDialog.Builder(this).setTitle("Only part of your media library is visible")
@@ -220,11 +264,11 @@ public final class ArchiveActivity extends Activity {
         String[] entries=grants.toArray(new String[0]);
         String[] labels=new String[entries.length];
         for (int n=0;n<entries.length;n++) labels[n]=android.provider.DocumentsContract.getTreeDocumentId(Uri.parse(entries[n]));
-        AlertDialog.Builder dialog=new AlertDialog.Builder(this).setTitle("Included folders")
+        AlertDialog.Builder dialog=new AlertDialog.Builder(this).setTitle("Manage priority folders")
             .setPositiveButton("Add folder",(d,w) -> pickFolder())
             .setNegativeButton("Close",null);
-        if (entries.length==0) dialog.setMessage("Include local folders outside Android’s media index. Indexed photos and videos are included automatically.");
-        else dialog.setItems(labels,(d,index) -> new AlertDialog.Builder(this).setTitle("Remove this folder from scans?")
+        if (entries.length==0) dialog.setMessage("Priority folders are checked first. The rest of the accessible device library is included automatically.");
+        else dialog.setItems(labels,(d,index) -> new AlertDialog.Builder(this).setTitle("Remove this folder’s priority?")
             .setNegativeButton("Cancel",null).setPositiveButton("Remove",(dd,w) -> {
                 Uri u=Uri.parse(entries[index]); Set<String> updated=new HashSet<>(grants); updated.remove(entries[index]);
                 prefs.edit().putStringSet(MediaQueue.TREES,updated).apply();
@@ -254,7 +298,7 @@ public final class ArchiveActivity extends Activity {
     }
 
     private void pump() {
-        if (!ready() || busy || scanning || trashToken!=null || ShareSession.token()!=null) return;
+        if (!ready() || busy || scanning || ScanProgress.latest!=null || trashToken!=null || ShareSession.token()!=null) return;
         if (wantsStart) { setup(); return; }
         if (!MediaQueue.running(this)) return;
         if (!CleanupService.available()) { note("Waiting for the Android photo automation service."); later(5000); return; }
@@ -376,7 +420,7 @@ public final class ArchiveActivity extends Activity {
     }
     private TextView row(LinearLayout parent,String name,Runnable click) {
         LinearLayout r=column(); add(parent,r,0); r.setPadding(0,dp(8),0,dp(13)); r.setFocusable(true); r.setOnClickListener(v -> click.run());
-        add(r,label(name,17,INK,true),0); TextView detail=label("",14,0xff506560,false); add(r,detail,5); return detail;
+        add(r,label(name,17,INK,true),0); TextView detail=label("",14,0xff52637b,false); add(r,detail,5); return detail;
     }
     private void add(LinearLayout p,View v,int top) { LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,-2); lp.topMargin=dp(top); p.addView(v,lp); }
 }

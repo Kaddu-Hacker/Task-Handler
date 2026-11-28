@@ -23,6 +23,7 @@ final class ShareSession {
     private final Runnable finishReceipt=this::finishReceipt;
     private final long started=SystemClock.uptimeMillis();
     private int window=-1;
+    private boolean clickSeen, progressSeen, retried;
     private boolean returned,closing,loadFailed,manualEligible,pendingGesture;
     private long checkedAt,lastAction,returnedAt;
     private String waiting="Waiting for the verified Photos upload screen.";
@@ -77,7 +78,16 @@ final class ShareSession {
         if (ArchiveJob.unlocked(app) && MediaQueue.running(app)) {
             CleanupService service=CleanupService.activeService();
             if (service!=null) {
-                if (evidence.pressed()) observeResult(service.getRootInActiveWindow()); else inspect(service,true);
+                if (evidence.pressed()) {
+                    AccessibilityNodeInfo root=service.getRootInActiveWindow();
+                    observeResult(root);
+                    if (!clickSeen && !progressSeen && !retried && owner(root) && root.getWindowId()==window &&
+                            SystemClock.uptimeMillis()-lastAction>4000 && exact(root,title,false)!=null) {
+                        // A framework can acknowledge ACTION_CLICK while leaving the enabled form untouched.
+                        // Revalidate the entire form before making one additional attempt.
+                        inspect(service,true);
+                    }
+                } else inspect(service,true);
             }
             if (!evidence.pressed() && SystemClock.uptimeMillis()-started>4000) hint(waiting);
         }
@@ -105,12 +115,12 @@ final class ShareSession {
             if (s.returned) s.scheduleReceipt();
             return;
         }
-        if (type==AccessibilityEvent.TYPE_VIEW_CLICKED && !s.evidence.pressed()) {
+        if (type==AccessibilityEvent.TYPE_VIEW_CLICKED) {
             // A person can tap before the first scheduled poll or while ACTION_CLICK is pending.
             if (!s.returned && !s.manualEligible && MediaQueue.running(service) && ArchiveJob.unlocked(service)) s.inspect(service,false);
             if (s.manualEligible && e.getWindowId()==s.window && e.getEventTime()>=s.checkedAt-1500 &&
                     e.getEventTime()-s.checkedAt<=3000 && s.uploadClick(e)) {
-                s.submitted(e.getEventTime());
+                s.clickSeen=true; s.submitted(e.getEventTime());
                 if (s.returned) s.scheduleReceipt();
             }
             return;
@@ -170,7 +180,9 @@ final class ShareSession {
             if (exact(root,success,false)!=null) windowMessage(success,SystemClock.uptimeMillis());
             if (exact(root,error,false)!=null) windowMessage(error,SystemClock.uptimeMillis());
         }
-        if (exact(root,progressTitle,false)!=null) hint("Photos is uploading. Waiting for the result.");
+        if (exact(root,progressTitle,false)!=null) {
+            progressSeen=true; hint("Photos is uploading. Waiting for the result.");
+        }
     }
     private boolean selectedEmail(AccessibilityNodeInfo spinner) {
         // Traverse only the selected Spinner row. Its source text can be merged and its bounds can extend beyond the parent.
@@ -246,7 +258,12 @@ final class ShareSession {
             waiting="Waiting for Photos to enable Upload."; return;
         }
         long time=checkedAt;
-        if (button.isClickable() && button.performAction(AccessibilityNodeInfo.ACTION_CLICK)) { submitted(time); return; }
+        if (evidence.pressed()) {
+            if (retried || clickSeen || progressSeen) return;
+            retried=true;
+        }
+        lastAction=time;
+        if (!retried && button.isClickable() && button.performAction(AccessibilityNodeInfo.ACTION_CLICK)) { submitted(time); return; }
         // Some manufacturers expose a button but decline ACTION_CLICK. Tap only inside that freshly verified button.
         android.graphics.Rect bounds=new android.graphics.Rect(),screen=new android.graphics.Rect();
         button.getBoundsInScreen(bounds); root.getBoundsInScreen(screen);

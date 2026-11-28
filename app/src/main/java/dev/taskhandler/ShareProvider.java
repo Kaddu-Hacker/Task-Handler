@@ -30,6 +30,7 @@ public final class ShareProvider extends ContentProvider {
         long identity=Binder.clearCallingIdentity();
         try {
             Uri source=source(uri); if (source==null) return null;
+            if (SharedMedia.SCHEME.equals(source.getScheme())) return DeepScan.typeFromName(source.getLastPathSegment());
             String mime=getContext().getContentResolver().getType(source);
             if (DeepScan.isMedia(mime)) return mime;
             try (Cursor row=getContext().getContentResolver().query(source,new String[]{"_display_name"},null,null,null)) {
@@ -44,6 +45,20 @@ public final class ShareProvider extends ContentProvider {
         try {
             Uri source=source(uri);
             if (source==null) return null;
+            if (SharedMedia.SCHEME.equals(source.getScheme())) {
+                java.io.File file=SharedMedia.resolve(getContext(),source);
+                if (file==null) return null;
+                String[] projection=fields==null ? new String[]{"_display_name","_size"} : fields;
+                android.database.MatrixCursor cursor=new android.database.MatrixCursor(projection,1);
+                android.database.MatrixCursor.RowBuilder row=cursor.newRow();
+                for (String field:projection) {
+                    if ("_display_name".equals(field)) row.add(file.getName());
+                    else if ("_size".equals(field)) row.add(file.length());
+                    else if ("mime_type".equals(field)) row.add(DeepScan.typeFromName(file.getName()));
+                    else row.add(null);
+                }
+                return cursor;
+            }
             // Only the one bound URI can be queried. Do not forward a caller-controlled selection.
             return getContext().getContentResolver().query(source,fields,null,null,null);
         } finally { Binder.restoreCallingIdentity(identity); }
@@ -71,6 +86,11 @@ public final class ShareProvider extends ContentProvider {
         } finally { Binder.restoreCallingIdentity(identity); }
     }
     private ParcelFileDescriptor openOriginal(Uri source) throws FileNotFoundException {
+        if (SharedMedia.SCHEME.equals(source.getScheme())) {
+            java.io.File f=SharedMedia.resolve(getContext(),source);
+            if (f==null) throw new FileNotFoundException("Shared media unavailable");
+            return ParcelFileDescriptor.open(f,ParcelFileDescriptor.MODE_READ_ONLY);
+        }
         if (!"media".equals(source.getAuthority()) || Build.VERSION.SDK_INT<29)
             return getContext().getContentResolver().openFileDescriptor(source,"r");
         Uri exact=MediaStore.setRequireOriginal(source);
