@@ -28,7 +28,7 @@ public final class ArchiveActivity extends Activity {
     private TextView status, counts, accountText, cleanupText, accessText, deepText, foldersText;
     private Button primary;
     private ProgressBar scanBar;
-    private TextView scanDetail,coverageText;
+    private TextView scanDetail,coverageText,receiptText;
     private final Runnable renderProgress=new Runnable() {
         @Override public void run() {
             if (!visible) return;
@@ -112,6 +112,7 @@ public final class ArchiveActivity extends Activity {
         counts=label("",15,0xffe4edfa,false); add(hero,counts,10);
         primary=button("Start backup",MINT,PINE,() -> { if (MediaQueue.running(this)) pause(); else { wantsStart=true; serviceRequested=false; setup(); } });
         add(hero,primary,18);
+        receiptText=label("",15,INK,false); add(page,receiptText,18);
         add(page,label("Scan & destination",22,INK,true),28);
         LinearLayout settings=panel(-1); add(page,settings,12);
         deepText=row(settings,"Priority folders",this::pickFolder);
@@ -132,6 +133,13 @@ public final class ArchiveActivity extends Activity {
         if (isDestroyed()) return;
         boolean run=MediaQueue.running(this);
         String account=MediaQueue.account(this);
+        boolean hasReceipt=account.equals(prefs.getString("receiptAccount",null)) && prefs.contains("receiptTime");
+        receiptText.setVisibility(hasReceipt ? View.VISIBLE : View.GONE);
+        if (hasReceipt) {
+            String when=java.text.DateFormat.getDateTimeInstance(java.text.DateFormat.SHORT,java.text.DateFormat.SHORT)
+                .format(new java.util.Date(prefs.getLong("receiptTime",0)));
+            receiptText.setText("Last upload result  ·  "+when+"\n"+prefs.getString("receiptSummary",""));
+        }
         primary.setText(run ? "Pause backup" : "Start backup");
         status.setText(scanning ? "Scanning device…" : prefs.getString(MediaQueue.NOTE,"Ready to scan"));
         accountText.setText(account.isEmpty() ? "Set the email shown in ReVanced Photos." : account);
@@ -150,7 +158,7 @@ public final class ArchiveActivity extends Activity {
             (oldest>0 ? "\nOldest file: "+android.text.format.DateFormat.getDateFormat(this).format(oldest) : "")+
             (failed>0 ? "\n"+failed+" folders unavailable." : "") : ""));
         cleanupText.setText(Build.VERSION.SDK_INT<31 ? "Android media-management access requires Android 12 or later." :
-            canTrash() ? "Task Handler has media-management access." : "Allow Task Handler to move confirmed batches to the Android Trash without repeated approval.");
+            canTrash() ? "Confirmed items with an Android Trash destination can be moved automatically." : "Allow Task Handler to move confirmed batches to the Android Trash without repeated approval.");
         if (account.isEmpty()) { counts.setText("Old photos and videos are included. Files are sent in batches."); return; }
         long stamp=++readRequest;
         MediaQueue.IO.execute(() -> {

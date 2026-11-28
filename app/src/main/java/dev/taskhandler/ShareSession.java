@@ -315,6 +315,16 @@ final class ShareSession {
             else db.finish(batch.token,MediaQueue.REVIEW);
             revoke();
             final boolean allRead=confirmed;
+            String result;
+            if (outcome==ShareEvidence.SUCCESS && confirmed)
+                result="Photos reported Upload complete for "+batch.items.size()+" files and opened every file.";
+            else if (outcome==ShareEvidence.SUCCESS)
+                result="Photos reported Upload complete, but some files were never opened. Originals kept.";
+            else if (outcome==ShareEvidence.ERROR)
+                result="Photos reported an error for "+batch.items.size()+" files. Originals kept.";
+            else result=evidence.reason();
+            p.edit().putString("receiptAccount",account).putString("receiptSummary",result)
+                .putLong("receiptTime",System.currentTimeMillis()).apply();
             main.post(() -> {
                 if (current==this) { current=null; CleanupService.observeShare(false); }
                 if (MediaQueue.running(app)) {
