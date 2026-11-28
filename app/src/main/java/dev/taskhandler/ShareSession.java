@@ -118,8 +118,11 @@ final class ShareSession {
         if (s==null || s.closing || e.getEventTime()<s.started || !CleanupService.PHOTOS.contentEquals(String.valueOf(e.getPackageName()))) return;
         int type=e.getEventType();
         boolean notification=type==AccessibilityEvent.TYPE_NOTIFICATION_STATE_CHANGED;
-        boolean toast=ShareEvidence.toastClass(String.valueOf(e.getClassName())) || (notification && e.getWindowId()<0);
-        if ((toast || notification) && e.getParcelableData()!=null) return;
+        // OEM text toasts can carry a real window ID and a generic view class.
+        // Android Notification payloads are handled by the OS and are not share receipts.
+        boolean toast=ShareEvidence.textToast(String.valueOf(e.getPackageName()),String.valueOf(e.getClassName()),
+            notification,e.getParcelableData()!=null);
+        if (notification && !toast) return;
         boolean announcement=type==AccessibilityEvent.TYPE_ANNOUNCEMENT;
         boolean change=type==AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED || type==AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED ||
             type==AccessibilityEvent.TYPE_VIEW_TEXT_CHANGED;
@@ -132,7 +135,7 @@ final class ShareSession {
             boolean bound=!toast && s.formChecked && s.window>=0 && e.getWindowId()==s.window &&
                 (source==null || owner(source) && source.getWindowId()==s.window);
             // Copy event payloads now. A snackbar may disappear before the next accessibility tree query.
-            boolean popup=s.popupWindow>=0 && e.getWindowId()==s.popupWindow && owner(source);
+            boolean popup=owner(source) && ((s.popupWindow>=0 && e.getWindowId()==s.popupWindow) || transientLabel(source));
             if (toast || bound || (announcement || popup) && s.formChecked && s.evidence.pressed() && owner(source)) {
                 for (CharSequence part:e.getText()) s.resultPart(part,e.getEventTime(),bound);
                 s.resultPart(e.getContentDescription(),e.getEventTime(),bound);
@@ -141,7 +144,7 @@ final class ShareSession {
                     s.resultPart(source.getContentDescription(),e.getEventTime(),bound);
                 }
             }
-            if (toast || notification || announcement) return;
+            if (toast || announcement) return;
         }
         if (type==AccessibilityEvent.TYPE_VIEW_CLICKED) {
             // A person can tap before the first scheduled poll or while ACTION_CLICK is pending.
@@ -181,6 +184,12 @@ final class ShareSession {
     }
     private static boolean owner(AccessibilityNodeInfo n) {
         return n!=null && CleanupService.PHOTOS.contentEquals(String.valueOf(n.getPackageName()));
+    }
+    private static boolean transientLabel(AccessibilityNodeInfo node) {
+        String viewId=node.getViewIdResourceName();
+        String type=String.valueOf(node.getClassName());
+        return type.contains("Snackbar") || ShareEvidence.toastClass(type) ||
+            (viewId!=null && (viewId.endsWith(":id/snackbar_text") || viewId.endsWith(":id/toast_text")));
     }
     private static boolean id(AccessibilityNodeInfo n,String name) {
         if (!owner(n)) return false;
@@ -237,10 +246,9 @@ final class ShareSession {
         if (bound) windowSuccess|=result==ShareEvidence.SUCCESS;
         else { receivedToast=true; unboundResult=true; }
         receivedError|=result==ShareEvidence.ERROR;
-        if (bound || !fenced(app)) {
-            evidence.message(value,success,error,time);
-            if (returned) scheduleReceipt();
-        }
+        boolean attributable=bound || !fenced(app);
+        evidence.record(result,time,attributable);
+        if (returned && attributable) scheduleReceipt();
     }
     private void observeResult(AccessibilityNodeInfo root) {
         if (!owner(root)) return;
