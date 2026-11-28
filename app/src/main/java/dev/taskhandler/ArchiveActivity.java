@@ -244,7 +244,7 @@ public final class ArchiveActivity extends Activity {
             return;
         }
         wantsStart=false;
-        prefs.edit().putBoolean(MediaQueue.RUN,true).putBoolean(MediaQueue.PENDING,true).putInt("uncertainBatches",0).apply();
+        prefs.edit().putBoolean(MediaQueue.RUN,true).putBoolean(MediaQueue.PENDING,true).apply();
         ArchiveJob.schedule(this); scan();
     }
     private void scan() {

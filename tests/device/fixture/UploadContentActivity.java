@@ -13,6 +13,19 @@ import java.io.*;
 import java.util.*;
 
 public final class UploadContentActivity extends Activity {
+    /** Simulates a receiver that continues a transfer after its submission Activity returns. */
+    public static final class TransferService extends android.app.Service {
+        @Override public void onCreate() {
+            super.onCreate();
+            android.app.NotificationManager notifications=getSystemService(android.app.NotificationManager.class);
+            notifications.createNotificationChannel(new android.app.NotificationChannel("test-transfer","Test transfer",
+                android.app.NotificationManager.IMPORTANCE_LOW));
+            startForeground(1,new android.app.Notification.Builder(this,"test-transfer")
+                .setSmallIcon(android.R.drawable.stat_sys_upload).setContentTitle("Fixture transfer").build());
+        }
+        @Override public android.os.IBinder onBind(Intent i) { return null; }
+        @Override public int onStartCommand(Intent i,int flags,int startId) { return START_NOT_STICKY; }
+    }
     private static final String EMAIL="backup@example.invalid";
     @Override public void onCreate(Bundle saved) {
         super.onCreate(saved);
@@ -49,11 +62,12 @@ public final class UploadContentActivity extends Activity {
         Button cancel=new Button(this); cancel.setText(android.R.string.cancel); layout.addView(cancel);
         button.setOnClickListener(v -> {
             button.setEnabled(false);
-            if (early) { getPreferences(0).edit().putBoolean("early",true).commit(); finish(); }
+            if (early) { startForegroundService(new Intent(this,TransferService.class)); getPreferences(0).edit().putBoolean("early",true).commit(); finish(); }
             new Thread(() -> {
                 boolean success=true;
                 try {
                     if (early) android.os.SystemClock.sleep(9500);
+                    Log.i("SimulatedPhotos","Opening "+uris.size()+" test files, delayed="+early);
                     for (Uri uri:uris) {
                         try (android.database.Cursor row=getContentResolver().query(uri,new String[]{"_display_name"},null,null,null);
                              InputStream in=getContentResolver().openInputStream(uri)) {
@@ -69,7 +83,11 @@ public final class UploadContentActivity extends Activity {
                     }
                 } catch(Exception e) { Log.e("SimulatedPhotos","read failed",e); success=false; }
                 int msg=success ? R.string.photos_uploadtoalbum_upload_complete : R.string.photos_uploadtoalbum_upload_error;
-                runOnUiThread(() -> { Toast.makeText(getApplicationContext(),msg,Toast.LENGTH_SHORT).show(); if (!early) finish(); });
+                runOnUiThread(() -> {
+                    Log.i("SimulatedPhotos","Reporting test result: "+getString(msg));
+                    Toast.makeText(getApplicationContext(),msg,Toast.LENGTH_SHORT).show();
+                    if (early) stopService(new Intent(this,TransferService.class)); else finish();
+                });
             }).start();
         });
         if (first || early) {

@@ -333,7 +333,7 @@ final class ShareSession {
                 if (MediaQueue.running(app)) {
                     String note;
                     if (allRead) {
-                        p.edit().putInt("uncertainBatches",0).putInt("batchSize",Math.min(p.getInt("batchCeiling",256),
+                        p.edit().putInt("batchSize",Math.min(p.getInt("batchCeiling",256),
                             Math.max(p.getInt("batchSize",32),batch.items.size()*2))).apply();
                         note="Photos reported completion of "+batch.items.size()+" files.";
                     } else if (outcome==ShareEvidence.ERROR) {
@@ -341,11 +341,11 @@ final class ShareSession {
                         if (batch.items.size()>1) p.edit().putInt("batchSize",Math.max(1,batch.items.size()/2)).apply();
                         note=batch.items.size()==1 && batch.items.get(0).attempts>=2 ? "Three upload attempts failed. Original kept." : "Photos reported an error. A smaller batch or retry is queued.";
                     } else {
-                        int uncertain=p.getInt("uncertainBatches",0)+1;
                         note=outcome==ShareEvidence.SUCCESS ? "Photos reported success, but some files were never opened. Originals kept." :
                             evidence.reason();
-                        p.edit().putInt("uncertainBatches",uncertain).putString("lastUploadHold",note).apply();
-                        if (uncertain>=2) { p.edit().putBoolean(MediaQueue.RUN,false).apply(); note="Backup paused. "+note; }
+                        // A delayed toast from an unknown batch must not confirm a different automatic share.
+                        p.edit().putBoolean(MediaQueue.RUN,false).putString("lastUploadHold",note).apply();
+                        note="Backup paused. "+note;
                     }
                     p.edit().putString(MediaQueue.NOTE,note).apply();
                 }

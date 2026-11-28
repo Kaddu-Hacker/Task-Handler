@@ -75,7 +75,7 @@ cat "$work/test.log"
 if ! grep -q 'Bulk device checks passed' "$work/test.log"; then
     adb shell dumpsys accessibility | grep -iE 'enabledServices|bound services|crashedServices|dev.taskhandler' | head -35 || true
     adb shell dumpsys activity activities | grep -E 'mResumedActivity|topResumedActivity' | head || true
-    adb logcat -d -s AndroidRuntime:E SimulatedPhotos:E BulkDeviceTest:I ActivityTaskManager:W ToastPresenter:W | tail -90
+    adb logcat -d -s AndroidRuntime:E SimulatedPhotos:I NotificationService:W BulkDeviceTest:I ActivityTaskManager:W ToastPresenter:W | tail -200
     exit 1
 fi
 
