@@ -9,9 +9,12 @@ final class ShareEvidence {
     private long submitted = -1, successAt = -1, errorAt = -1, returned = -1;
     private boolean ambiguous;
 
+    static String clean(String text) {
+        return text.replaceAll("[\\p{Cf}]", "").trim();
+    }
     static boolean accountMatches(String expected, CharSequence selected) {
         return selected != null && !expected.trim().isEmpty() &&
-            expected.trim().toLowerCase(Locale.ROOT).equals(selected.toString().trim().toLowerCase(Locale.ROOT));
+            expected.trim().toLowerCase(Locale.ROOT).equals(clean(selected.toString()).toLowerCase(Locale.ROOT));
     }
     static boolean buttonMatches(String visible,String resource,Locale locale) {
         return !resource.isEmpty() && (CleanupService.sameMessage(visible,resource) ||
@@ -42,6 +45,9 @@ final class ShareEvidence {
         if (!CleanupService.PHOTOS.equals(pkg) || !"android.widget.Toast".equals(type)) return;
         // Binder may deliver the visible toast before the button's click event. Attach it only after
         // the actual click timestamp, batch return and reporting package have all been checked.
+        message(text,success,error,time);
+    }
+    void message(String text,String success,String error,long time) {
         if (CleanupService.sameMessage(text,success)) successAt=Math.max(successAt,time);
         else if (CleanupService.sameMessage(text,error)) errorAt=Math.max(errorAt,time);
     }

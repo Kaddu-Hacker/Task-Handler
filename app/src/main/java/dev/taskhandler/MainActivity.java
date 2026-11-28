@@ -20,8 +20,8 @@ import java.util.Date;
 public final class MainActivity extends Activity implements SharedPreferences.OnSharedPreferenceChangeListener {
     static final String UPDATES = "dev.taskhandler.SHOW_UPDATES";
     private static final String PHOTOS = CleanupService.PHOTOS;
-    private static final int INK = 0xff152e2a, MUTED = 0xff506560, PINE = 0xff163c35, MINT = 0xffc7f2db,
-        PAPER = 0xfff4f7f2, WHITE = 0xffffffff;
+    private static final int INK = 0xff17253c, MUTED = 0xff52637b, PINE = 0xff182b49, MINT = 0xff9ee6c5,
+        PAPER = 0xfff3f5f9, WHITE = 0xffffffff;
     private final Handler ui = new Handler(Looper.getMainLooper());
     private boolean updates, visible, installing;
     private long version;
@@ -116,6 +116,7 @@ public final class MainActivity extends Activity implements SharedPreferences.On
                     ArchiveActivity.manageMedia(this,PHOTOS));
             }
         }
+        add(page,label("Made By Kaddu@Anshu",13,MUTED,true),28);
         setContentView(scroll);
     }
 
@@ -124,7 +125,7 @@ public final class MainActivity extends Activity implements SharedPreferences.On
         add(hero, label("BACKUP APP", 12, MINT, true), 0);
         add(hero, label(present ? "ReVanced Photos" : "Photos unavailable", 29, WHITE, true), 16);
         add(hero, label(PHOTOS, 15, 0xffd6e5dd, false), 8);
-        add(hero, button(present ? "Back up existing files" : "Check installation", MINT, PINE, present ? this::openArchive : this::openPhotos), 26);
+        add(hero, button(present ? "Open backup queue" : "Check installation", MINT, PINE, present ? this::openArchive : this::openPhotos), 26);
     }
 
     private void openArchive() { startActivity(new Intent(this,ArchiveActivity.class)); }

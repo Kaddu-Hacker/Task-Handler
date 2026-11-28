@@ -5,4 +5,6 @@
     <string name="photos_uploadtoalbum_upload">Upload</string>
     <string name="photos_uploadtoalbum_upload_complete">Upload complete</string>
     <string name="photos_uploadtoalbum_upload_error">Error, could not upload media</string>
+    <string name="photos_uploadtoalbum_title">Upload to Photos</string>
+    <string name="photos_uploadtoalbum_progress_title">Uploading photos</string>
 </resources>

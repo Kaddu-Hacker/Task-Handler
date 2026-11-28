@@ -88,10 +88,13 @@ final class ReleaseClient {
         int flag = PackageManager.GET_SIGNING_CERTIFICATES;
         PackageInfo theirs = pm.getPackageArchiveInfo(file.getAbsolutePath(), flag);
         PackageInfo ours = pm.getPackageInfo(context.getPackageName(), flag);
-        if (theirs == null || !ours.packageName.equals(theirs.packageName) || theirs.getLongVersionCode() != version ||
-            version <= ours.getLongVersionCode() || theirs.signingInfo == null || ours.signingInfo == null ||
-            !Arrays.equals(ours.signingInfo.getApkContentsSigners(), theirs.signingInfo.getApkContentsSigners()))
-            throw new Rejected("The update must be newer and signed with this installation’s signing key.");
+        if (theirs == null || !ours.packageName.equals(theirs.packageName))
+            throw new Rejected("This APK belongs to another edition of Task Handler. Open the production release.");
+        if (theirs.getLongVersionCode() != version || version <= ours.getLongVersionCode())
+            throw new Rejected("This release is older than or equal to the installed version.");
+        if (theirs.signingInfo == null || ours.signingInfo == null ||
+                !Arrays.equals(ours.signingInfo.getApkContentsSigners(), theirs.signingInfo.getApkContentsSigners()))
+            throw new Rejected("Signing certificate mismatch. Keep the installed copy and check the release source.");
     }
 
     private static long copy(InputStream in, OutputStream out, long limit) throws IOException {
