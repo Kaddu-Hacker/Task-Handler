@@ -211,6 +211,12 @@ public final class ArchiveActivity extends Activity {
                 .setPositiveButton("Open storage access",(d,w) -> storageAccess()).setNegativeButton("Use media library",(d,w) -> later(350))
                 .setOnCancelListener(d -> wantsStart=false).show(); return;
         }
+        if (SharedMedia.allowed() && Build.VERSION.SDK_INT>=29 &&
+                !MediaQueue.granted(this,android.Manifest.permission.ACCESS_MEDIA_LOCATION) &&
+                !prefs.getBoolean("requestedOriginalMedia",false)) {
+            prefs.edit().putBoolean("requestedOriginalMedia",true).apply();
+            requestMedia(); return;
+        }
         if (!SharedMedia.allowed() && !MediaQueue.readable(this) && prefs.getStringSet(MediaQueue.TREES,Collections.emptySet()).isEmpty()) { requestMedia(); return; }
         if (MediaQueue.readable(this) && !MediaQueue.full(this) && !prefs.getBoolean("explainedPartialLibrary",false)) {
             prefs.edit().putBoolean("explainedPartialLibrary",true).apply();
@@ -249,7 +255,7 @@ public final class ArchiveActivity extends Activity {
     @Override public void onRequestPermissionsResult(int code,String[] permissions,int[] result) {
         super.onRequestPermissionsResult(code,permissions,result);
         if (code==PERMS) {
-            if (!MediaQueue.readable(this)) { wantsStart=false; note("Allow media access or include a local folder."); }
+            if (!SharedMedia.allowed() && !MediaQueue.readable(this)) { wantsStart=false; note("Allow media access or include a local folder."); }
             refresh(); later(400);
         }
     }
